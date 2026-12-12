@@ -1432,6 +1432,38 @@ static void pvz2_configure_shader_cache(const char *compiler_path) {
     telemetry_log("GPU", "persistent shader cache %016llx (%s)", (unsigned long long)key, identity);
 }
 
+/* vitaGL's circular pool holds per-draw client-array vertices and indices,
+ * one slice per display buffer. Its 32MB default is taken from the RAM pool
+ * that textures spill into once VRAM is full; 12MB still gives each of the
+ * three buffered frames 4MB. A frame that needs more falls back to vitaGL's
+ * ordinary per-draw allocations, which are slower but correct.
+ * The FRAME report's vtx_peak and vtx_over show whether the slice is enough. */
+#define PVZ2_VERTEX_POOL_BYTES (12u * 1024u * 1024u)
+extern uint8_t *circular_data_pool[];          /* vitaGL (vgl.c) */
+extern uint8_t *circular_data_pool_ptr[];
+extern int vgl_circular_idx;
+extern uint32_t circular_data_pool_size;
+extern uint8_t gxm_display_buffer_count;       /* vitaGL (gxm.c) */
+static uint32_t pvz2_vertex_peak, pvz2_vertex_overruns;
+static unsigned pvz2_large_full, pvz2_large_halved;   /* texture_reduce_dimensions */
+
+/* Called just before vglSwapBuffers, which starts the next frame's slice. */
+static void pvz2_vertex_pool_sample(void) {
+    const uint8_t *base = circular_data_pool[vgl_circular_idx];
+    if (!base || !gxm_display_buffer_count) return;
+    const uint32_t used = (uint32_t)(circular_data_pool_ptr[vgl_circular_idx] - base);
+    if (used > pvz2_vertex_peak) pvz2_vertex_peak = used;
+    if (used > circular_data_pool_size / gxm_display_buffer_count) ++pvz2_vertex_overruns;
+}
+
+void pvz2_gl_memory_stats(char *out, size_t size) {
+    snprintf(out, size, "vtx_peak=%uKiB vtx_over=%u big_rgba_full=%u big_rgba_half=%u",
+             (unsigned)(pvz2_vertex_peak / 1024u), (unsigned)pvz2_vertex_overruns,
+             pvz2_large_full, pvz2_large_halved);
+    pvz2_vertex_peak = 0;
+    pvz2_vertex_overruns = 0;
+}
+
 void gl_init() {
     /* Idempotent: PvZ2's Java GLSurfaceView owns EGL on Android, so the engine
      * calls GL blindly WITHOUT ever calling eglInitialize — main.c therefore
@@ -1509,7 +1541,9 @@ void gl_init() {
           vglSetVDMBufferSize(512 * 1024);          /* 128KB -> 512KB */
           vglSetVertexBufferSize(4 * 1024 * 1024);  /* 2MB   -> 4MB   */
           vglSetFragmentBufferSize(1024 * 1024);    /* 512KB -> 1MB   */
-          l_info("gl_init: GXM rings enlarged (VDM=512K vtx=4M frag=1M) for heavy-scene throughput");
+          vglSetCircularPoolSize(PVZ2_VERTEX_POOL_BYTES);
+          l_info("gl_init: GXM rings enlarged (VDM=512K vtx=4M frag=1M), vertex pool %uKB",
+                 PVZ2_VERTEX_POOL_BYTES / 1024u);
       } }
     /* Keep cached GPU pools opt-in: cache coherence needs device validation
      * against the linked vitaGL build. Triple buffering and VRAM-first allocation
@@ -1613,6 +1647,7 @@ void gl_swap() {
         if (wait) sceDisplayWaitVblankStartMulti(wait);
     }
     /* Present without synchronous framebuffer readback diagnostics. */
+    pvz2_vertex_pool_sample();
     launch_state_mark_gl_phase(1);   /* in vglSwapBuffers (present) */
     vglSwapBuffers((pvz2_numeric_active() || pvz2_visual_active()) ? GL_TRUE : GL_FALSE);
     launch_state_mark_gl_phase(0);   /* present returned */
@@ -2649,16 +2684,37 @@ static int etc1_decode_enabled(void) {
     return e;
 }
 
+/* Large data-bearing RGBA8 art (1024+ in both dimensions) keeps full
+ * resolution while vitaGL's texture pools (VRAM, then RAM, then PHYCONT) would
+ * still have PVZ2_TEXTURE_HEADROOM free after the upload. The headroom keeps
+ * room for render targets and draw-time fallback allocations, whose failure
+ * crashes inside vitaGL instead of returning GL_OUT_OF_MEMORY. Under that
+ * pressure the art is halved. tex_full.txt never halves; tex_dsamp_min.txt
+ * always halves from the size it names, as older builds did. */
+#define PVZ2_TEXTURE_HEADROOM (32u * 1024u * 1024u)
 static int texture_reduce_dimensions(int width, int height) {
-        static int g_tex_dsamp_min = -1;
+        static int g_tex_dsamp_min = -1, g_tex_dsamp_forced = 0;
         if (g_tex_dsamp_min < 0) {
             g_tex_dsamp_min = 1024;
             FILE *tf = fopen(DATA_PATH "tex_full.txt", "r");
             if (tf) { fclose(tf); g_tex_dsamp_min = 1 << 30; }  /* disabled */
             FILE *mf = fopen(DATA_PATH "tex_dsamp_min.txt", "r");
-            if (mf) { int v = 0; if (fscanf(mf, "%d", &v) == 1 && v >= 64 && v <= 4096) g_tex_dsamp_min = v; fclose(mf); }
+            if (mf) {
+                int v = 0;
+                if (fscanf(mf, "%d", &v) == 1 && v >= 64 && v <= 4096) { g_tex_dsamp_min = v; g_tex_dsamp_forced = 1; }
+                fclose(mf);
+            }
         }
-    return width >= g_tex_dsamp_min && height >= g_tex_dsamp_min;
+    if (width < g_tex_dsamp_min || height < g_tex_dsamp_min) return 0;
+    int halve = g_tex_dsamp_forced;
+    if (!halve) {
+        const size_t need = (((size_t)width + 7u) & ~(size_t)7u) * (size_t)height * 4u;
+        const size_t avail = vglMemFree(VGL_MEM_VRAM) + vglMemFree(VGL_MEM_RAM) +
+                             vglMemFree(VGL_MEM_PHYCONT);
+        halve = avail < need + PVZ2_TEXTURE_HEADROOM;
+    }
+    if (halve) ++pvz2_large_halved; else ++pvz2_large_full;
+    return halve;
 }
 
 static void dsamp_mark(GLuint id);

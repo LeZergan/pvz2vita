@@ -469,6 +469,9 @@ static void run_frame_loop(void) {
             pvz2_threads_format_stats(threads, sizeof(threads));
             char pixels[144];
             pvz2_pixels_format_stats(pixels, sizeof(pixels));
+            char gpu_mem[112];
+            extern void pvz2_gl_memory_stats(char *, size_t);
+            pvz2_gl_memory_stats(gpu_mem, sizeof(gpu_mem));
             char touch_stats[160];
             controls_format_stats(touch_stats, sizeof(touch_stats));
             unsigned sampled_draw, upload, uploads;
@@ -478,7 +481,7 @@ static void run_frame_loop(void) {
             telemetry_report("FRAME", "frame=%u measured=%u.%02u fps\n"
                 "[PERF] avg_us input=%u game=%u present=%u max=%u over35ms=%u/300 JNI_live=%u created=%u freed=%u heap_used=%u KiB\n"
                 "[RENDER] sampled_draw_us=%u upload_us=%u uploads=%u\n"
-                "[GPU] free KiB vram=%u ram=%u slow=%u\n[AUDIOQ] %s\n[SHADERS] %s\n[THREADS] %s\n[TOUCH] %s\n[PIXELS] %s\n[ASSETIO] %s\n[POWER] arm=%d adaptive=%d changes=%u",
+                "[GPU] free KiB vram=%u ram=%u slow=%u %s\n[AUDIOQ] %s\n[SHADERS] %s\n[THREADS] %s\n[TOUCH] %s\n[PIXELS] %s\n[ASSETIO] %s\n[POWER] arm=%d adaptive=%d changes=%u",
                 frame, fps_x100 / 100u, fps_x100 % 100u,
                 (unsigned)(pump_us / 300), (unsigned)(draw_us / 300),
                 (unsigned)(present_us / 300), peak_us, slow_frames,
@@ -486,7 +489,7 @@ static void run_frame_loop(void) {
                 sampled_draw, upload, uploads,
                 (unsigned)(vglMemFree(VGL_MEM_VRAM) / 1024),
                 (unsigned)(vglMemFree(VGL_MEM_RAM) / 1024),
-                (unsigned)(vglMemFree(VGL_MEM_PHYCONT) / 1024), audio, shaders, threads, touch_stats, pixels, assets,
+                (unsigned)(vglMemFree(VGL_MEM_PHYCONT) / 1024), gpu_mem, audio, shaders, threads, touch_stats, pixels, assets,
                 arm_mhz, power_enabled, clock_changes);
             pump_us = draw_us = present_us = 0;
             peak_us = slow_frames = 0;

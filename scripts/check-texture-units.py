@@ -95,7 +95,10 @@ static unsigned complete_filters;
 static void force_complete_filter(GLenum t) { ++complete_filters; }
 static int texture_upload_should_log(unsigned n,GLenum e) { return 0; }
 static int gl_verbose_diag_enabled(void) { return 0; }
-static size_t vglMemFree(int t) { return 1000000; }
+static size_t mock_free=1000000;   /* per vitaGL pool */
+static size_t vglMemFree(int t) { return mock_free; }
+enum { VGL_MEM_PHYCONT=2 };
+static unsigned pvz2_large_full, pvz2_large_halved;
 static void texture_error(GLenum e,int w,int h) { if(e) ++errors; }
 #define l_info(...) ((void)0)
 #define l_warn(...) ((void)0)
@@ -107,6 +110,7 @@ static uint8_t *checked_convert(const uint8_t *p,int w,int h,enum pvz2_pixel_mod
 }
 #define pvz2_pixels_convert checked_convert
 '''
+c+=re.search(r'(?m)^#define PVZ2_TEXTURE_HEADROOM .*$',source).group(0)+'\n'
 for name in ['rgba8888_byte_count','convert_rgba4444_to_rgba8888','convert_rgb565_to_rgba8888','gl_texture_unit_index','glActiveTexture_soloader','glBindTexture_soloader',
              'texture_sync_upload_binding','dsamp_mark','dsamp_is','alpha8_mark','alpha8_is',
              'texfail_mark','texfail_is','texture_marks_reset','glDeleteTextures_soloader',
@@ -203,6 +207,32 @@ int main(int argc,char **argv) {
         assert(!errors);
         free(blocks); etc1_software=1;
         puts("PASS: native ETC1 keeps full resolution without CPU decode; sub-images write only their blocks; misaligned, out-of-range, short and non-ETC1 updates rejected");
+    }
+    if(!strcmp(scenario,"all") || !strcmp(scenario,"rgba-headroom")) {
+        /* Large RGBA art keeps full size while 32MiB stays free afterwards. */
+        uint8_t *large=calloc(1024*1024,4);assert(large);
+        const size_t need=1024u*1024u*4u, headroom=PVZ2_TEXTURE_HEADROOM;
+        glBindTexture_soloader(GL_TEXTURE_2D,31); pvz2_large_full=pvz2_large_halved=0;
+        mock_free=(need+headroom+2)/3;                    /* exactly enough across 3 pools */
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,1024,1024,0,GL_RGBA,GL_UNSIGNED_BYTE,large);
+        assert(last_w==1024 && last_h==1024 && !dsamp_is(31) && pvz2_large_full==1 && !pvz2_large_halved);
+        mock_free=(need+headroom)/3-1;                    /* one short: halve */
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,1024,1024,0,GL_RGBA,GL_UNSIGNED_BYTE,large);
+        assert(last_w==512 && last_h==512 && dsamp_is(31) && pvz2_large_halved==1);
+        glTexSubImage2D_soloader(GL_TEXTURE_2D,0,8,8,16,16,GL_RGBA,GL_UNSIGNED_BYTE,large);
+        assert(last_x==4 && last_w==8);                   /* fills follow the halved storage */
+        mock_free=64u<<20;
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,1024,1024,0,GL_RGBA,GL_UNSIGNED_BYTE,large);
+        assert(last_w==1024 && !dsamp_is(31));            /* respec at full size clears the mark */
+        glTexSubImage2D_soloader(GL_TEXTURE_2D,0,8,8,16,16,GL_RGBA,GL_UNSIGNED_BYTE,large);
+        assert(last_x==8 && last_w==16);
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,1024,512,0,GL_RGBA,GL_UNSIGNED_BYTE,large);
+        assert(last_w==1024 && last_h==512 && pvz2_large_full==2);   /* below 1024 in one dim: untouched */
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,1024,1024,0,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+        assert(last_w==1024 && last_null);                /* storage without data is never halved */
+        GLuint gone=31; glDeleteTextures_soloader(1,&gone);
+        mock_free=1000000; pvz2_large_full=pvz2_large_halved=0; free(large);
+        puts("PASS: large RGBA art stays full size with the configured headroom, halves one byte short, and sub-image fills follow the chosen storage");
     }
     if(!strcmp(scenario,"all") || !strcmp(scenario,"half-filter")) {
         uint8_t *large=calloc(1024*1024,4);assert(large);
