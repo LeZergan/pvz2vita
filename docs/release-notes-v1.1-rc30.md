@@ -12,6 +12,8 @@ only; no loading, memory or FPS result has been measured on a Vita.
   and RGBA4444/RGB565 art stays 16-bit, all at full resolution, instead of being
   expanded to RGBA. Large RGBA art is
   halved only when graphics memory would otherwise run out (previously always).
+- **Boot:** the 1.5-second window for the settings buttons no longer holds up
+  every launch; it runs while the game library loads.
 - **Loading:** resource blocks already unpacked to `userdata/cache/` are no
   longer read back in full on each launch to be checked. Extraction now syncs
   each block to the card before marking it complete, so later launches check

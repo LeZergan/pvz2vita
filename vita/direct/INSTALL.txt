@@ -35,6 +35,7 @@ Tap text fields to open the Vita keyboard; Cancel keeps the old value.
 
 STARTUP SETTINGS / MODS
 Hold D-pad Down + Cross + L + R during the first 1.5 seconds of boot.
+(That window runs while the game loads, so it does not slow normal launches.)
 Release all launch buttons when settings appear; input waits for release.
 The settings screen uses double buffering to address redraw flashing and resets
 RC26/RC27 language preferences once to override Off / automatic English. Later explicit

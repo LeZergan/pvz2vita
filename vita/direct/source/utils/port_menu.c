@@ -44,25 +44,72 @@ static void text(uint32_t *pixels, int x, int y, const char *s, uint32_t color) 
         x+=16;
     }
 }
-void pvz2_port_menu(void) {
-    char status[180]="Done applies your changes and exits. Relaunch to play.";
-    if(!pvz2_save_recover(SAVE_PATH,status,sizeof(status)))pvz2_boot_screen(status);
+#define MENU_CHORD (SCE_CTRL_DOWN|SCE_CTRL_CROSS|SCE_CTRL_L1|SCE_CTRL_R1)
+static char g_status[180];
+static void menu_prepare(void) {
+    snprintf(g_status,sizeof(g_status),"Done applies your changes and exits. Relaunch to play.");
+    if(!pvz2_save_recover(SAVE_PATH,g_status,sizeof(g_status)))pvz2_boot_screen(g_status);
     pvz2_locale_load();
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
+}
+static int menu_flag(void) {
+    FILE *flag=fopen(DATA_PATH "port_menu.txt","rb");
+    if(!flag)return 0;
+    fclose(flag);return 1;
+}
+/* Accept a press during the 1.5 s boot window as well as buttons held at launch. */
+static int chord_window(void) {
     SceCtrlData pad={0};
-    const unsigned chord=SCE_CTRL_DOWN|SCE_CTRL_CROSS|SCE_CTRL_L1|SCE_CTRL_R1;
-    /* Hardware status bits (e.g. plugged-in headphones) are not held keys. */
-    const unsigned input_buttons=0xffffu;
-    int open=0;
-    FILE *flag=fopen(DATA_PATH "port_menu.txt","rb");if(flag){fclose(flag);open=1;}
-    /* Accept a press during the boot window as well as buttons held at launch. */
-    for(unsigned i=0;!open && i<90;++i) {
+    for(unsigned i=0;i<90;++i) {
         /* Ext2 maps the Vita's physical L/R buttons to the L1/R1 bits used
          * by this chord. The legacy API returns LTRIGGER/RTRIGGER instead. */
-        if(sceCtrlPeekBufferPositiveExt2(0,&pad,1)>0 && !(pad.buttons&SCE_CTRL_INTERCEPTED) && (pad.buttons&chord)==chord)open=1;
-        if(!open)sceKernelDelayThread(16667);
+        if(sceCtrlPeekBufferPositiveExt2(0,&pad,1)>0 && !(pad.buttons&SCE_CTRL_INTERCEPTED) &&
+           (pad.buttons&MENU_CHORD)==MENU_CHORD)return 1;
+        sceKernelDelayThread(16667);
     }
-    if(!open)return;
+    return 0;
+}
+static void menu_run(void);
+void pvz2_port_menu(void) {
+    menu_prepare();
+    if(menu_flag() || chord_window())menu_run();
+}
+
+/* Boot form: the chord window runs on its own thread while the game library
+ * loads, instead of holding up every launch for 1.5 s. The decision is taken
+ * in pvz2_port_menu_finish(), before graphics claim the display memory the
+ * settings screen needs. */
+static SceUID g_chord_thread=-1;
+static volatile int g_chord_seen;
+static int chord_thread(SceSize args,void *argp) {
+    (void)args;(void)argp;
+    g_chord_seen=chord_window();
+    return 0;
+}
+void pvz2_port_menu_start(void) {
+    menu_prepare();
+    if(menu_flag()){menu_run();return;}
+    g_chord_thread=sceKernelCreateThread("pvz2_settings_chord",chord_thread,0x10000100,0x4000,0,0,NULL);
+    if(g_chord_thread>=0 && sceKernelStartThread(g_chord_thread,0,NULL)>=0)return;
+    if(g_chord_thread>=0)sceKernelDeleteThread(g_chord_thread);
+    g_chord_thread=-1;
+    if(chord_window())menu_run();
+}
+void pvz2_port_menu_finish(void) {
+    if(g_chord_thread<0)return;
+    sceKernelWaitThreadEnd(g_chord_thread,NULL,NULL);
+    sceKernelDeleteThread(g_chord_thread);
+    g_chord_thread=-1;
+    if(g_chord_seen)menu_run();
+}
+
+static void menu_run(void) {
+    char status[180];
+    memcpy(status,g_status,sizeof(status));
+    SceCtrlData pad={0};
+    const unsigned chord=MENU_CHORD;
+    /* Hardware status bits (e.g. plugged-in headphones) are not held keys. */
+    const unsigned input_buttons=0xffffu;
     SceUID block=sceKernelAllocMemBlock("pvz2_port_menu",SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW,2*FRAME_BUFFER_BYTES,NULL);
     uint32_t *buffers=NULL;
     if(block<0 || sceKernelGetMemBlockBase(block,(void**)&buffers)<0) {

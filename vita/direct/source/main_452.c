@@ -510,7 +510,8 @@ int main(void) {
     /* Finish or undo a save replacement that an app close, crash or power
      * loss interrupted, before the save editor or the game reads it. */
     int saves_restored = pvz2_save_guard_recover();
-    pvz2_port_menu();
+    /* The settings chord window runs alongside the boot work below. */
+    pvz2_port_menu_start();
     telemetry_reset();
     telemetry_log("BOOT", "PvZ2 Vita 4.5.2 ROW 30-FPS direct loader");
     if (saves_restored)
@@ -536,7 +537,10 @@ int main(void) {
                       local_epoch.tm_mon+1, local_epoch.tm_mday, local_epoch.tm_hour,
                       local_epoch.tm_min, local_epoch.tm_sec, local_epoch.tm_gmtoff);
 #if !PVZ2_SKIP_BOOT_CHECKS
-    if (!pvz2_boot_check(setup_error, sizeof(setup_error))) fatal_error("%s", setup_error);
+    if (!pvz2_boot_check(setup_error, sizeof(setup_error))) {
+        pvz2_port_menu_finish();   /* settings stay reachable with broken game files */
+        fatal_error("%s", setup_error);
+    }
     telemetry_log("SETUP", "files/dependencies/writable save paths checked; OBB=%s", pvz2_obb_path());
 #else
     telemetry_log("SETUP", "port-added boot preflight disabled; OBB=%s", pvz2_obb_path());
@@ -590,6 +594,7 @@ int main(void) {
     log_memory_stage("before library load");
     int load_result = load_exact_452();
     if (load_result != 0) {
+        pvz2_port_menu_finish();
         if (load_result == -3)
             fatal_error("This VPK could not resolve the game's Android runtime calls.\nInstall the latest VPK.\n\nMissing call names are in:\nux0:data/pvz2/userdata/loader.log\n\nYour saves have not been changed.");
         log_memory_stage("library load failed");
@@ -597,6 +602,8 @@ int main(void) {
         fatal_error("Cannot load the game library. Error: 0x%08x\n\nClose other apps and reboot your Vita.\nReinstall this VPK if the error continues.\n\nKeep ux0:data/pvz2/userdata/loader.log for support.", (unsigned)load_result);
     }
     log_memory_stage("library mapped; staging released");
+    /* Settings need display memory that graphics initialization claims. */
+    pvz2_port_menu_finish();
     telemetry_log("BOOT", "initializing graphics");
     vita_rsb_start_preload();
     gl_preload();

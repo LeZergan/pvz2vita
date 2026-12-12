@@ -13,6 +13,8 @@ stub=r'''
 #define MENU_STUBS
 #include <stdint.h>
 typedef int SceUID;
+typedef unsigned SceSize;
+typedef int (*SceKernelThreadEntry)(SceSize,void*);
 typedef struct {unsigned buttons;} SceCtrlData;
 typedef struct {unsigned size;void *base;unsigned pitch,pixelformat,width,height;} SceDisplayFrameBuf;
 #define SCE_CTRL_DOWN 0x00000040u
@@ -44,6 +46,10 @@ int sceKernelAllocMemBlock(const char*,int,unsigned,void*);
 int sceKernelGetMemBlockBase(int,void**);
 int sceKernelFreeMemBlock(int);
 void sceKernelExitProcess(int);
+SceUID sceKernelCreateThread(const char*,SceKernelThreadEntry,int,SceSize,unsigned,int,const void*);
+int sceKernelStartThread(SceUID,SceSize,void*);
+int sceKernelWaitThreadEnd(SceUID,int*,unsigned*);
+int sceKernelDeleteThread(SceUID);
 #endif
 '''
 (w/'menu_stubs.h').write_text(stub)
@@ -58,6 +64,8 @@ code=r'''
 #include <vector>
 #include <cerrno>
 #include <unistd.h>
+#include <atomic>
+#include <thread>
 #ifdef _WIN32
 #include <io.h>
 #define fsync _commit
@@ -167,6 +175,17 @@ int sceCtrlPeekBufferPositiveExt2(int port,SceCtrlData *p,int n){
  assert(reads<sizeof(sequence)/sizeof(*sequence));p->buttons=sequence[reads];return 1;
 }
 int sceKernelDelayThread(unsigned us){++delay;return 0;}
+// Boot form: api 1 runs the chord window on a thread that may only start
+// polling once pvz2_port_menu_start() has returned; api 2 cannot create it.
+static int api,created,deleted;static SceKernelThreadEntry entry;
+static std::thread worker;static std::atomic<bool> released{false};
+SceUID sceKernelCreateThread(const char*,SceKernelThreadEntry e,int,SceSize,unsigned,int,const void*){
+ ++created;if(api==2)return -1;entry=e;return 7;}
+int sceKernelStartThread(SceUID id,SceSize,void*){
+ assert(id==7&&!worker.joinable());
+ worker=std::thread([]{while(!released)std::this_thread::yield();entry(0,nullptr);});return 0;}
+int sceKernelWaitThreadEnd(SceUID id,int*,unsigned*){assert(id==7&&worker.joinable());worker.join();return 0;}
+int sceKernelDeleteThread(SceUID id){assert(id==7);++deleted;return 0;}
 int sceKernelPowerTick(int){return 0;}
 int sceDisplayWaitVblankStart(void){return 0;}
 int sceKernelAllocMemBlock(const char*,int,unsigned n,void*){if(mode==10)return -1;assert(n==4*1024*1024);memory=(unsigned char*)malloc(n+128);assert(memory);memset(memory,0x5a,n+128);return 1;}
@@ -215,11 +234,22 @@ int sceDisplayWaitSetFrameBuf(void){
 void sceKernelExitProcess(int code){exit_code=code;longjmp(exited,1);}
 extern "C" void pvz2_boot_screen(const char*){exit_code=9;longjmp(exited,1);}
 int main(int argc,char **argv){
- assert(argc==2);mode=atoi(argv[1]);source_save=mode==26?read_file("userdata/No_Backup/pp.dat.editor-old"):read_save();
+ assert(argc==3);mode=atoi(argv[1]);api=atoi(argv[2]);source_save=mode==26?read_file("userdata/No_Backup/pp.dat.editor-old"):read_save();
  if(mode>=14)prepare_input();pvz2_locale_load();
  if(mode==24)assert(pvz2_locale_override()&&!strcmp(pvz2_locale(),"de_DE"));
  else assert(!pvz2_locale_override()&&!strcmp(pvz2_locale(),"en_US"));
- if(!setjmp(exited)){pvz2_port_menu();assert(mode==0);}
+ if(!setjmp(exited)){
+  if(!api)pvz2_port_menu();
+  else {
+   pvz2_port_menu_start();
+   assert(api==2||reads==0);   // returned before polling: boot work overlaps the window
+   released=true;
+   pvz2_port_menu_finish();pvz2_port_menu_finish();
+  }
+  assert(mode==0);
+ }
+ if(api==1)assert(created==(mode!=4)&&deleted==created&&!worker.joinable());
+ if(api==2)assert(created==(mode!=4)&&!deleted);
  if(mode==0){assert(reads==90&&delay==90&&!frames);assert(read_save()==source_save);}
  if(mode>=2&&mode<=9){assert(exit_code==0&&frames);assert(read_save()==source_save);}
  if(mode>=2&&mode<=9&&mode!=6&&mode!=7)assert(!file_exists("userdata/port_settings.txt"));
@@ -267,7 +297,7 @@ int main(int argc,char **argv){
 }
 '''
 (w/'test.cpp').write_text(code);exe=w/'test.exe'
-subprocess.run(['g++','-O2','-static','-std=c++17','-I',str(w),'-I',str(src),str(w/'test.cpp'),'-o',str(exe)],check=True,timeout=30)
+subprocess.run(['g++','-O2','-static','-pthread','-std=c++17','-I',str(w),'-I',str(src),str(w/'test.cpp'),'-o',str(exe)],check=True,timeout=30)
 def st(x):return b'\x81'+bytes([len(x.encode())])+x.encode()
 def num(n):
  import struct
@@ -276,8 +306,10 @@ def obj(items):return b'\x85'+b''.join(st(k)+v for k,v in items)+b'\xff'
 def profile(name,c,g):return obj([('objclass',st('PlayerInfo')),('objdata',obj([('n',st(name)),('c',num(c)),('g',num(g))]))])
 def document(players):return b'RTON\x01\0\0\0'+st('objects')+b'\x86\xfd'+bytes([len(players)])+b''.join(players)+b'\xfe\xffDONE'
 scenario_names={14:'missing save',15:'unsupported save',16:'two-player edits commit once',17:'cancel high-balance edit',18:'save sync failure blocks preference commit',19:'undo staged edit leaves save untouched',20:'cancel all multi-player edits',21:'missing OBB still allows settings',22:'unknown OBB header displayed',23:'16-player left wrap edits only last profile',24:'explicit v3 override survives Done',25:'v3 Off stays English with alternate stored locale',26:'interrupted-save recovery before menu'}
-for mode in [0,2,3,4,5,6,7,8,9,10,11,12,1,13,*scenario_names]:
- d=w/str(mode);(d/'userdata/No_Backup').mkdir(parents=True)
+runs=[(m,0) for m in [0,2,3,4,5,6,7,8,9,10,11,12,1,13,*scenario_names]]
+runs+=[(m,1) for m in [0,2,3,4,5,10,1,16,21]]+[(m,2) for m in [0,3,1]]
+for mode,api in runs:
+ d=w/f'{mode}-{api}';(d/'userdata/No_Backup').mkdir(parents=True)
  if mode==4:(d/'userdata/port_menu.txt').write_text('')
  if mode==6:(d/'userdata/port_settings.txt').write_text('2 1 1\n')
  if mode in (24,25):(d/'userdata/port_settings.txt').write_text(f'3 {int(mode==24)} 1\n')
@@ -303,9 +335,9 @@ for mode in [0,2,3,4,5,6,7,8,9,10,11,12,1,13,*scenario_names]:
   data=bytearray(256);data[:8]=b'1bsr\x04\0\0\0';struct.pack_into('<I',data,40,3)
   (d/'game.obb').write_bytes(data)
  try:
-  run=subprocess.run([str(exe),str(mode)],cwd=d,check=True,capture_output=True,text=True,timeout=10)
+  run=subprocess.run([str(exe),str(mode),str(api)],cwd=d,check=True,capture_output=True,text=True,timeout=10)
   if mode in scenario_names:print(scenario_names[mode])
-  print(run.stdout.strip())
+  print(run.stdout.strip()+('' if not api else ' (boot form, chord thread)' if api==1 else ' (boot form, no thread)'))
   if mode==16:assert save.read_bytes()==document([profile('One',1,3),profile('Two',234,457)])
   if mode==23:assert save.read_bytes()==document([profile(f'Player {i}\n',i+int(i==15),i+100) for i in range(16)])
  finally:(d/'game.obb').unlink(missing_ok=True)
