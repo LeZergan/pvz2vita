@@ -111,6 +111,7 @@ int asset_vfd_close(int fd);
 void asset_vfd_trim_cached_fds(unsigned int target_open);
 
 FILE * fopen_soloader(const char * filename, const char * mode);
+FILE *fdopen_soloader(int fd, const char *mode);
 
 DIR *opendir_soloader(char *name);
 

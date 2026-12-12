@@ -30,6 +30,7 @@
 #include "utils/logger.h"
 #include "utils/telemetry.h"
 #include "reimpl/io.h"
+#include "utils/save_guard.h"
 
 #define BIONIC_CLOCK_REALTIME           0
 #define BIONIC_CLOCK_MONOTONIC          1
@@ -270,21 +271,20 @@ struct passwd *getpwuid_soloader(uid_t uid) {
     return &entry;
 }
 
+/* sceIoPread/sceIoPwrite are positioned calls: unlike an lseek+read+lseek
+ * emulation they cannot race another thread using the same descriptor. */
 ssize_t pread_soloader(int fd, void *buf, size_t count, off_t offset) {
     if (asset_vfd_is(fd)) { return asset_vfd_pread(fd, buf, count, offset); }
-    off_t old_offset = lseek(fd, 0, SEEK_CUR);
-    if (old_offset < 0 || lseek(fd, offset, SEEK_SET) < 0) return -1;
-    /* LOOP-TO-FILL (see read_soloader): a single read() may return short and
-     * truncate a resource chunk -> corrupt RTON. Fill the whole count. */
+    /* LOOP-TO-FILL (see read_soloader): a short read would truncate a
+     * resource chunk and corrupt its RTON. Fill the whole count. */
     size_t total = 0;
     ssize_t r = 0;
     while (total < count) {
-        r = read(fd, (char *)buf + total, count - total);
+        r = pread(fd, (char *)buf + total, count - total, offset + (off_t)total);
         if (r <= 0) break;
         total += (size_t)r;
     }
     ssize_t read_bytes = (total > 0) ? (ssize_t)total : r;
-    lseek(fd, old_offset, SEEK_SET);
     if (obb_is_fd(fd)) {
         static int n = 0;
         if (count > 64 || offset > 8192 || n++ < 200) {
@@ -298,11 +298,17 @@ ssize_t pread_soloader(int fd, void *buf, size_t count, off_t offset) {
 
 ssize_t pwrite_soloader(int fd, const void *buf, size_t count, off_t offset) {
     if (asset_vfd_is(fd)) { (void)buf; (void)count; (void)offset; errno = EBADF; return -1; }
-    off_t old_offset = lseek(fd, 0, SEEK_CUR);
-    if (old_offset < 0 || lseek(fd, offset, SEEK_SET) < 0) return -1;
-    ssize_t written_bytes = write_soloader(fd, buf, count);
-    lseek(fd, old_offset, SEEK_SET);
-    return written_bytes;
+    pvz2_save_guard_before_write(fd);
+    size_t total = 0;
+    ssize_t r = 0;
+    while (total < count) {
+        r = pwrite(fd, (const char *)buf + total, count - total, offset + (off_t)total);
+        if (r <= 0) break;
+        total += (size_t)r;
+    }
+    ssize_t ret = (total > 0 || count == 0) ? (ssize_t)total : r;
+    pvz2_save_guard_note_write(fd, count, ret);
+    return ret;
 }
 
 int gethostbyname_r_soloader(const char *name, struct hostent *ret, char *buf,

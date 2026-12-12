@@ -639,7 +639,7 @@ so_default_dynlib default_dynlib[] = {
         { "utime", (uintptr_t)&utime_soloader },
 
         #ifdef USE_SCELIBC_IO
-            { "fdopen", (uintptr_t)&sceLibcBridge_fdopen },
+            { "fdopen", (uintptr_t)&fdopen_soloader },
             { "feof", (uintptr_t)&sceLibcBridge_feof },
             { "ferror", (uintptr_t)&sceLibcBridge_ferror },
             { "fflush", (uintptr_t)&sceLibcBridge_fflush },
@@ -666,7 +666,7 @@ so_default_dynlib default_dynlib[] = {
             { "ungetc", (uintptr_t)&sceLibcBridge_ungetc },
             { "ungetwc", (uintptr_t)&sceLibcBridge_ungetwc },
         #else
-            { "fdopen", (uintptr_t)&fdopen },
+            { "fdopen", (uintptr_t)&fdopen_soloader },
             { "feof", (uintptr_t)&feof },
             { "ferror", (uintptr_t)&ferror },
             { "fflush", (uintptr_t)&fflush },

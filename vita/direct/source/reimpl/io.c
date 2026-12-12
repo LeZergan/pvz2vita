@@ -30,6 +30,7 @@
 #include "utils/logger.h"
 #include "utils/utils.h"
 #include "utils/stall_watch.h"
+#include "utils/save_guard.h"
 
 // --- OBB file I/O diagnostics ---------------------------------------------
 // The engine opens the .obb archive and reads script/resource entries from it
@@ -51,103 +52,6 @@ int obb_is_fd(int fd) {
         if (g_obb_fds[i] == fd) return 1;
     }
     return 0;
-}
-
-typedef struct SaveDataFd {
-    int fd;
-    int flags;
-    int wrote;
-    char path[1024];
-} SaveDataFd;
-
-static SaveDataFd g_savedata_fds[16];
-static int g_savedata_fd_count = 0;
-
-static int path_is_savedata_bundle(const char *path) {
-    if (!path) {
-        return 0;
-    }
-    return strstr(path, "save.bundle") ||
-           strstr(path, "slot.bundle") ||
-           strstr(path, "saveSlot") ||
-           strstr(path, "saveslot") ||
-           strstr(path, "autosave") ||
-           strstr(path, "user.prop") ||
-           strstr(path, "prefs.prop");
-}
-
-static int savedata_flags_can_write(int flags) {
-    return (flags & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND)) != 0;
-}
-
-static int savedata_find_fd(int fd) {
-    for (int i = 0; i < g_savedata_fd_count; ++i) {
-        if (g_savedata_fds[i].fd == fd) {
-            return i;
-        }
-    }
-    return -1;
-}
-
-static void savedata_track_fd(const char *path, int fd, int flags) {
-    if (fd < 0 || !path_is_savedata_bundle(path)) {
-        return;
-    }
-    int existing = savedata_find_fd(fd);
-    if (existing >= 0) {
-        g_savedata_fds[existing].flags = flags;
-        g_savedata_fds[existing].wrote = 0;
-        sceClibSnprintf(g_savedata_fds[existing].path, sizeof(g_savedata_fds[existing].path), "%s", path);
-        l_info("SAVEIO open existing fd=%d flags=0x%X path=%s", fd, flags, path);
-        return;
-    }
-    if (g_savedata_fd_count < (int)(sizeof(g_savedata_fds) / sizeof(g_savedata_fds[0]))) {
-        SaveDataFd *slot = &g_savedata_fds[g_savedata_fd_count++];
-        slot->fd = fd;
-        slot->flags = flags;
-        slot->wrote = 0;
-        sceClibSnprintf(slot->path, sizeof(slot->path), "%s", path);
-    }
-    l_info("SAVEIO open fd=%d flags=0x%X path=%s", fd, flags, path);
-}
-
-static int savedata_is_fd(int fd) {
-    return savedata_find_fd(fd) >= 0;
-}
-
-static void savedata_note_write_fd(int fd) {
-    int idx = savedata_find_fd(fd);
-    if (idx >= 0) {
-        g_savedata_fds[idx].wrote = 1;
-    }
-}
-
-static int savedata_snapshot_fd(int fd, char *path, size_t path_size, int *should_flush, int *did_write) {
-    int idx = savedata_find_fd(fd);
-    if (idx < 0) {
-        return 0;
-    }
-    if (path && path_size > 0) {
-        sceClibSnprintf(path, path_size, "%s", g_savedata_fds[idx].path);
-    }
-    if (should_flush) {
-        *should_flush = g_savedata_fds[idx].wrote || savedata_flags_can_write(g_savedata_fds[idx].flags);
-    }
-    if (did_write) {
-        *did_write = g_savedata_fds[idx].wrote;
-    }
-    return 1;
-}
-
-static void savedata_untrack_fd(int fd) {
-    for (int i = 0; i < g_savedata_fd_count; ++i) {
-        if (g_savedata_fds[i].fd != fd) {
-            continue;
-        }
-        g_savedata_fds[i] = g_savedata_fds[g_savedata_fd_count - 1];
-        g_savedata_fd_count--;
-        return;
-    }
 }
 
 static int is_opensl_library_path(const char *path) {
@@ -799,152 +703,42 @@ static void ensure_parent_dirs_for_path(const char *path, mode_t mode) {
     mkdir(tmp, mode);
 }
 
-static __attribute__((unused)) int savedata_path_basename_is(const char *path, const char *name) {
-    if (!path || !name) {
-        return 0;
-    }
-    const char *base = strrchr(path, '/');
-    base = base ? base + 1 : path;
-    return strcmp(base, name) == 0;
-}
-
-static __attribute__((unused)) int copy_file_binary(const char *src, const char *dst) {
-    if (!src || !dst || strcmp(src, dst) == 0) {
-        return 0;
-    }
-
-    FILE *in = fopen(src, "rb");
-    if (!in) {
-        l_warn("SAVEFIX visible mirror open source failed src=%s errno=%d", src, errno);
-        return -1;
-    }
-
-    ensure_parent_dirs_for_path(dst, 0777);
-    FILE *out = fopen(dst, "wb");
-    if (!out) {
-        int err = errno;
-        fclose(in);
-        errno = err;
-        l_warn("SAVEFIX visible mirror open target failed dst=%s errno=%d", dst, err);
-        return -1;
-    }
-
-    char buf[32768];
-    size_t total = 0;
-    int failed = 0;
-    for (;;) {
-        size_t n = fread(buf, 1, sizeof(buf), in);
-        if (n > 0) {
-            if (fwrite(buf, 1, n, out) != n) {
-                failed = 1;
-                break;
-            }
-            total += n;
-        }
-        if (n < sizeof(buf)) {
-            if (ferror(in)) {
-                failed = 1;
-            }
-            break;
-        }
-    }
-
-    if (fflush(out) != 0) {
-        failed = 1;
-    }
-    int out_fd = fileno(out);
-    if (out_fd >= 0 && fsync(out_fd) != 0) {
-        failed = 1;
-    }
-
-    int close_out = fclose(out);
-    int close_in = fclose(in);
-    if (close_out != 0 || close_in != 0) {
-        failed = 1;
-    }
-
-    if (failed) {
-        l_warn("SAVEFIX visible mirror failed %s -> %s errno=%d", src, dst, errno);
-        return -1;
-    }
-
-    l_info("SAVEFIX visible mirror %s -> %s bytes=%u", src, dst, (unsigned)total);
-    return 0;
-}
-
-static __attribute__((unused)) void savedata_mirror_visible_save(const char *path) {
-    if (!savedata_path_basename_is(path, "save.bundle")) {
-        return;
-    }
-
-    char dir[1024];
-    sceClibSnprintf(dir, sizeof(dir), "%s", path);
-    char *slash = strrchr(dir, '/');
-    if (!slash) {
-        return;
-    }
-    *slash = '\0';
-
-    char target[1024];
-    sceClibSnprintf(target, sizeof(target), "%s/slot.bundle", dir);
-    copy_file_binary(path, target);
-    sceClibSnprintf(target, sizeof(target), "%s/saveSlot1.bundle", dir);
-    copy_file_binary(path, target);
-    sceClibSnprintf(target, sizeof(target), "%s/saveslot1.bundle", dir);
-    copy_file_binary(path, target);
-    sceClibSnprintf(target, sizeof(target), "%s/autosave.bundle", dir);
-    copy_file_binary(path, target);
-
-    /* The visible slot path is platform-script dependent. The Lua save menu
-     * enumerates logical:<User>/saveSlot*.bundle, while the Android autosave
-     * path writes logical:<Temp>/save.bundle. Keep both casings and both
-     * logical roots synchronized from the real save bundle. */
-    copy_file_binary(path, DATA_PATH "slot.bundle");
-    copy_file_binary(path, DATA_PATH "save.bundle");
-    copy_file_binary(path, DATA_PATH "saveSlot1.bundle");
-    copy_file_binary(path, DATA_PATH "saveslot1.bundle");
-    copy_file_binary(path, DATA_PATH "autosave.bundle");
-    copy_file_binary(path, DATA_PATH "User/save.bundle");
-    copy_file_binary(path, DATA_PATH "User/slot.bundle");
-    copy_file_binary(path, DATA_PATH "User/saveSlot1.bundle");
-    copy_file_binary(path, DATA_PATH "User/saveslot1.bundle");
-    copy_file_binary(path, DATA_PATH "User/autosave.bundle");
-}
-
-static __attribute__((unused)) void savedata_bootstrap_visible_saves(void) {
-    static int s_done = 0;
-    if (s_done) {
-        return;
-    }
-
-    const char *src = DATA_PATH "Temp/save.bundle";
-    struct stat st;
-    if (stat(src, &st) != 0 || st.st_size <= 40) {
-        return;
-    }
-
-    l_info("SAVEFIX visible bootstrap from %s size=%lld", src, (long long)st.st_size);
-    savedata_mirror_visible_save(src);
-    s_done = 1;
-}
+/* Create missing parent directories only when an open actually failed for
+ * that reason: most opens hit existing directories, and a per-component
+ * mkdir walk costs a filesystem round trip each. */
+static int missing_parent(void) { return errno == ENOENT; }
 
 FILE * fopen_soloader(const char * filename, const char * mode) {
     filename = remap_android_path(filename);
-
-    if (mode && (strchr(mode, 'w') || strchr(mode, 'a'))) {
-        ensure_parent_dirs_for_path(filename, 0777);
-    }
 
     const char *virtual_file = ensure_android_virtual_file(filename);
     if (virtual_file) {
         filename = virtual_file;
     }
 
+    const int creating = mode && (strchr(mode, 'w') || strchr(mode, 'a'));
+    const int writable = creating || (mode && strchr(mode, '+'));
+    const int guarded = writable && pvz2_save_guard_applies(filename);
+    const int token = guarded ? pvz2_save_guard_prepare(filename, mode && strchr(mode, 'w'), creating) : 0;
+
 #ifdef USE_SCELIBC_IO
     FILE* ret = sceLibcBridge_fopen(filename, mode);
+    if (!ret && creating && missing_parent()) {
+        ensure_parent_dirs_for_path(filename, 0777);
+        ret = sceLibcBridge_fopen(filename, mode);
+    }
 #else
     FILE* ret = fopen(filename, mode);
+    if (!ret && creating && missing_parent()) {
+        ensure_parent_dirs_for_path(filename, 0777);
+        ret = fopen(filename, mode);
+    }
 #endif
+
+    if (guarded) {
+        if (ret) pvz2_save_guard_track_file(ret, filename, token);
+        else pvz2_save_guard_abort(filename, token);
+    }
 
     if (ret)
         l_debug("fopen(%s, %s): %p", filename, mode, ret);
@@ -952,6 +746,19 @@ FILE * fopen_soloader(const char * filename, const char * mode) {
         l_warn("fopen(%s, %s): %p", filename, mode, ret);
 
     return ret;
+}
+
+FILE *fdopen_soloader(int fd, const char *mode) {
+    /* Buffered writes through this stream bypass write_soloader: stage an
+     * in-place save update before the stream exists. */
+    if (mode && (strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, '+'))) {
+        pvz2_save_guard_before_write(fd);
+    }
+#ifdef USE_SCELIBC_IO
+    return sceLibcBridge_fdopen(fd, mode);
+#else
+    return fdopen(fd, mode);
+#endif
 }
 
 int open_soloader(const char * path, int oflag, ...) {
@@ -964,28 +771,36 @@ int open_soloader(const char * path, int oflag, ...) {
         return open_soloader("app0:/urandom", oflag);
     }
 
+    const int creating = (oflag & BIONIC_O_CREAT) == BIONIC_O_CREAT ||
+                         (oflag & BIONIC_O_TMPFILE) == BIONIC_O_TMPFILE;
     mode_t mode = 0666;
-    if (((oflag & BIONIC_O_CREAT) == BIONIC_O_CREAT) ||
-        ((oflag & BIONIC_O_TMPFILE) == BIONIC_O_TMPFILE)) {
+    if (creating) {
         va_list args;
         va_start(args, oflag);
         mode = (mode_t)(va_arg(args, int));
         va_end(args);
     }
 
-    if (((oflag & BIONIC_O_CREAT) == BIONIC_O_CREAT) ||
-        ((oflag & BIONIC_O_TMPFILE) == BIONIC_O_TMPFILE)) {
-        ensure_parent_dirs_for_path(path, 0777);
-    }
+    /* O_EXCL creates a new file: there is no previous save to protect. */
+    const int guarded = (oflag & (BIONIC_O_WRONLY | BIONIC_O_RDWR)) && !(oflag & BIONIC_O_EXCL) &&
+                        pvz2_save_guard_applies(path);
+    const int token = guarded ? pvz2_save_guard_prepare(path, (oflag & BIONIC_O_TRUNC) != 0, creating) : 0;
 
     oflag = oflags_bionic_to_newlib(oflag);
     int ret = open(path, oflag, mode);
+    if (ret < 0 && creating && missing_parent()) {
+        ensure_parent_dirs_for_path(path, 0777);
+        ret = open(path, oflag, mode);
+    }
+    if (guarded) {
+        if (ret >= 0) pvz2_save_guard_track_fd(ret, path, token);
+        else pvz2_save_guard_abort(path, token);
+    }
     if (ret >= 0)
         l_debug("open(%s, %x): %i", path, oflag, ret);
     else
         l_warn("open(%s, %x): %i", path, oflag, ret);
     obb_track_fd(path, ret);
-    savedata_track_fd(path, ret, oflag);
     return ret;
 }
 
@@ -1005,15 +820,18 @@ int mkdir_soloader(const char *path, mode_t mode) {
     while (len > 1 && tmp[len - 1] == '/') {
         tmp[--len] = '\0';
     }
-    /* mkdir -p: create each parent component (errors like EEXIST are ignored). */
-    for (char *p = tmp + 1; *p; ++p) {
-        if (*p == '/') {
-            *p = '\0';
-            mkdir(tmp, mode);
-            *p = '/';
-        }
-    }
     int r = mkdir(tmp, mode);
+    if (r != 0 && errno == ENOENT) {
+        /* mkdir -p: create each parent component (EEXIST is ignored). */
+        for (char *p = tmp + 1; *p; ++p) {
+            if (*p == '/') {
+                *p = '\0';
+                mkdir(tmp, mode);
+                *p = '/';
+            }
+        }
+        r = mkdir(tmp, mode);
+    }
     if (r != 0 && errno == EEXIST) {
         r = 0;
     }
@@ -1036,17 +854,22 @@ int rename_soloader(const char *oldp, const char *newp) {
      * temporary source must not delete the current save. */
     struct stat source;
     if (stat(a, &source) != 0) return -1;
-    ensure_parent_dirs_for_path(b, 0777);
     PVZ2_WAIT(PVZ2_WAIT_RENAME, 0);
-    int r = rename(a, b);
+    /* A save replacement stages the destination first, so there is never a
+     * moment where neither the old nor the new save exists. */
+    int r = pvz2_save_guard_rename(a, b);
+    if (r == -2) {
+        r = rename(a, b);
+        if (r != 0 && errno == ENOENT) {
+            ensure_parent_dirs_for_path(b, 0777);
+            r = rename(a, b);
+        }
+    }
     int rename_errno = errno;
     pvz2_stall_wait_done();
     errno = rename_errno;
     if (r == 0) {
         l_debug("rename(%s -> %s) ok", a, b);
-        if (path_is_savedata_bundle(a) || path_is_savedata_bundle(b)) {
-            l_info("SAVEIO rename commit %s -> %s", a, b);
-        }
     } else {
         l_warn("rename(%s -> %s) failed errno=%d", a, b, errno);
     }
@@ -1104,23 +927,14 @@ int truncate_soloader(const char *path, off_t length) {
     int r = truncate(rp, length);
     if (r != 0) {
         l_warn("truncate(%s, %lld) failed errno=%d", rp, (long long)length, errno);
-    } else if (path_is_savedata_bundle(rp)) {
-        l_info("SAVEIO truncate path=%s len=%lld", rp, (long long)length);
     }
     return r;
 }
 
 int ftruncate_soloader(int fd, off_t length) {
+    pvz2_save_guard_before_write(fd);
     int r = ftruncate(fd, length);
-    if (savedata_is_fd(fd)) {
-        if (r == 0) {
-            savedata_note_write_fd(fd);
-            l_info("SAVEIO ftruncate fd=%d len=%lld", fd, (long long)length);
-        } else {
-            l_warn("SAVEIO ftruncate fd=%d len=%lld failed errno=%d",
-                   fd, (long long)length, errno);
-        }
-    }
+    pvz2_save_guard_note_result(fd, r);
     return r;
 }
 
@@ -1163,8 +977,6 @@ int utime_soloader(const char *path, const struct utimbuf *times) {
     int r = utime(rp, times);
     if (r != 0) {
         l_debug("utime(%s) errno=%d", rp ? rp : "(null)", errno);
-    } else if (path_is_savedata_bundle(rp)) {
-        l_info("SAVEIO utime path=%s", rp);
     }
     return r;
 }
@@ -1199,18 +1011,19 @@ ssize_t read_soloader(int fd, void *buf, size_t count) {
 }
 
 ssize_t write_soloader(int fd, const void *buf, size_t count) {
-    ssize_t r = write(fd, buf, count);
-    if (savedata_is_fd(fd)) {
-        if (r >= 0) {
-            if (r > 0) {
-                savedata_note_write_fd(fd);
-            }
-            l_info("SAVEIO write fd=%d count=%u -> %d", fd, (unsigned)count, (int)r);
-        } else {
-            l_warn("SAVEIO write fd=%d count=%u failed errno=%d", fd, (unsigned)count, errno);
-        }
+    pvz2_save_guard_before_write(fd);
+    /* Write everything or fail: a short count on a regular file means the
+     * volume is full, and a save that is silently cut short is lost. */
+    size_t total = 0;
+    ssize_t r = 0;
+    while (total < count) {
+        r = write(fd, (const char *)buf + total, count - total);
+        if (r <= 0) break;
+        total += (size_t)r;
     }
-    return r;
+    ssize_t ret = (total > 0 || count == 0) ? (ssize_t)total : r;
+    pvz2_save_guard_note_write(fd, count, ret);
+    return ret;
 }
 
 off_t lseek_soloader(int fd, off_t offset, int whence) {
@@ -1293,6 +1106,12 @@ int stat_soloader(const char * path, stat64_bionic * buf) {
 }
 
 int fclose_soloader(FILE * f) {
+    int tracked = 0;
+    int guarded = pvz2_save_guard_fclose(f, &tracked);
+    if (tracked) {
+        l_debug("fclose(%p): %i (save)", f, guarded);
+        return guarded;
+    }
 #ifdef USE_SCELIBC_IO
     int ret = sceLibcBridge_fclose(f);
 #else
@@ -1307,26 +1126,11 @@ int close_soloader(int fd) {
     if (asset_vfd_is(fd)) {
         return asset_vfd_close(fd);
     }
-
-    char savedata_path[1024];
-    int should_flush = 0;
-    int did_write = 0;
-    int is_savedata = savedata_snapshot_fd(fd, savedata_path, sizeof(savedata_path), &should_flush, &did_write);
-    if (is_savedata && should_flush) {
-        int frc = fsync(fd);
-        l_info("SAVEIO fsync before close fd=%d rc=%d errno=%d", fd, frc, errno);
-    }
-    int ret = close(fd);
-    if (is_savedata) {
-        l_info("SAVEIO close fd=%d rc=%d errno=%d", fd, ret, errno);
-        /* 2026-07-02: the "visible mirror" (copying the raw save bundle over
-         * slot.bundle / saveSlot1.bundle) is REMOVED. slot bundles are tiny
-         * metadata bundles (metadata_slot.prop), not save data; the mirror
-         * corrupted them. With the Licensed fix SaveLoad.lua maintains the
-         * real <User>/saveSlot1.bundle + sub-bundles itself. */
-        (void)did_write;
-        (void)savedata_path;
-        savedata_untrack_fd(fd);
+    /* Save files are synced and committed here; a failure is reported. */
+    int tracked = 0;
+    int ret = pvz2_save_guard_close(fd, &tracked);
+    if (!tracked) {
+        ret = close(fd);
     }
     l_debug("close(%i): %i", fd, ret);
     return ret;
@@ -1395,6 +1199,7 @@ int fsync_soloader(int fd) {
     PVZ2_WAIT(PVZ2_WAIT_FSYNC, fd);
     int ret = fsync(fd);
     int sync_errno = errno;
+    pvz2_save_guard_note_result(fd, ret);
     pvz2_stall_wait_done();
     errno = sync_errno;
     l_debug("fsync(%i): %i", fd, ret);

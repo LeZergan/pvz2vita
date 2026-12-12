@@ -36,6 +36,7 @@ void pvz2_keyboard_text_delivered(void) {}
 #define SCE_CTRL_MODE_ANALOG_WIDE 1
 #define SCE_KERNEL_POWER_TICK_DEFAULT 0
 typedef int SceTouchSamplingState;
+typedef unsigned SceUInt32;
 typedef struct {uint8_t id; int16_t x,y;} SceTouchReport;
 typedef struct {uint64_t timeStamp; unsigned status, reportNum; SceTouchReport report[8];} SceTouchData;
 typedef struct {unsigned buttons; uint8_t lx,ly,rx,ry;} SceCtrlData;

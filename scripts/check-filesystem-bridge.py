@@ -61,7 +61,7 @@ static int test_stat(const char *s,struct stat *out) {
 }
 static int test_rename(const char *a,const char *b) { ++rename_calls;return 0; }
 static void ensure_parent_dirs_for_path(const char *p,int mode) {}
-static int path_is_savedata_bundle(const char *p) {return 0;}
+static int pvz2_save_guard_rename(const char *a,const char *b) {return -2;}
 #define stat(path,buf) test_stat(path,buf)
 #define rename test_rename
 '''

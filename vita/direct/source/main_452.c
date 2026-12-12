@@ -42,6 +42,7 @@
 #include "reimpl/fastdiv.h"
 #include "reimpl/lookup_fast.h"
 #include "reimpl/sprite_uv_fast.h"
+#include "utils/save_guard.h"
 
 #define PVZ2_PATH GAME_DATA_PATH "libPVZ2.so"
 #ifndef PVZ2_SKIP_BOOT_CHECKS
@@ -498,9 +499,15 @@ int main(void) {
     char setup_error[1024];
     /* No logger may create a conflicting file until old data is migrated. */
     if (!pvz2_prepare_userdata(setup_error, sizeof(setup_error))) pvz2_boot_screen(setup_error);
+    /* Finish or undo a save replacement that an app close, crash or power
+     * loss interrupted, before the save editor or the game reads it. */
+    int saves_restored = pvz2_save_guard_recover();
     pvz2_port_menu();
     telemetry_reset();
     telemetry_log("BOOT", "PvZ2 Vita 4.5.2 ROW 30-FPS direct loader");
+    if (saves_restored)
+        telemetry_log("SAVE", "%d interrupted save write(s) rolled back to the last complete save",
+                      saves_restored);
 #if PVZ2_INPUT_REPLAY
     telemetry_log("BUILD", "452-v1.1-rc29-INPUT-REPLAY " __DATE__ " " __TIME__);
     telemetry_log("DIAGNOSTIC", "bounded native input replay; cloned profiles only; NOT a release build");

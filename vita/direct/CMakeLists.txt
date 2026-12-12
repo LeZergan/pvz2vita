@@ -135,6 +135,7 @@ add_executable(${CMAKE_PROJECT_NAME}
                source/utils/port_menu.c
                source/utils/port_locale.c
                source/utils/save_editor.cpp
+               source/utils/save_guard.c
                source/utils/telemetry.c
                source/utils/stall_watch.c
                source/utils/native_waits.c
