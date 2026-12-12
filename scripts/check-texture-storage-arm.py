@@ -10,7 +10,7 @@ p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--loader-elf',type=Path,required=True)
 a=p.parse_args()
 u=Uc(UC_ARCH_ARM,UC_MODE_ARM)
-u.mem_map(0x81000000,0x1000000);u.mem_map(0x83000000,0x200000)
+u.mem_map(0x81000000,0x1000000);u.mem_map(0x83000000,0x200000);u.mem_map(0x84000000,0x1000000)
 u.reg_write(UC_ARM_REG_C1_C0_2,0xf00000);u.reg_write(UC_ARM_REG_FPEXC,0x40000000)
 with a.loader_elf.open('rb') as f:
     elf=ELFFile(f)
@@ -21,11 +21,11 @@ def addr(name):return symbols[name][0]
 def put(at,value):u.mem_write(at,struct.pack('<I',value))
 def get(at):return struct.unpack('<I',u.mem_read(at,4))[0]
 assert symbols['texture_slots'][1]==8192*112
-heap=0x83010000
-texture_format=0
+heap=0x84000000
+texture_format=0;texture_size=(4,4)
 def alloc(n):
     global heap
-    at=heap;heap+=max(16,(n+15)&~15);assert heap<0x831e0000
+    at=heap;heap+=max(16,(n+15)&~15);assert heap<0x85000000
     u.mem_write(at,bytes(n));return at
 def ret(value=0):
     u.reg_write(UC_ARM_REG_R0,value&0xffffffff);u.reg_write(UC_ARM_REG_PC,u.reg_read(UC_ARM_REG_LR))
@@ -42,12 +42,13 @@ def hook(uc,at,size,data):
     if at in by_address:
         history.append((by_address[at],hex(u.reg_read(UC_ARM_REG_R0)),hex(u.reg_read(UC_ARM_REG_LR))))
         if len(history)>30:history.pop(0)
-    global texture_format,gpu_data,gpu_size
+    global texture_format,texture_size,gpu_data,gpu_size
     name=entries.get(at)
     x,y,z=[u.reg_read(r) for r in (UC_ARM_REG_R0,UC_ARM_REG_R1,UC_ARM_REG_R2)]
-    if name=='gpu_alloc_texture':texture_format=z
+    if name=='gpu_alloc_texture':texture_format=z;texture_size=(x,y)
     elif name=='sceGxmTextureGetFormat':ret(texture_format)
-    elif name in ('sceGxmTextureGetWidth','sceGxmTextureGetHeight'):ret(4)
+    elif name=='sceGxmTextureGetWidth':ret(texture_size[0])
+    elif name=='sceGxmTextureGetHeight':ret(texture_size[1])
     elif name=='sceGxmTextureGetData':ret(gpu_data)
     elif name=='vgl_memalign':
         gpu_data=alloc(y);gpu_size=y;ret(gpu_data)
@@ -71,9 +72,9 @@ def call(name,*args):
 
 
 handle=alloc(4)
-def texture(upload,typ):
+def texture(upload,typ,fmt=0x1908,w=4,h=4,data=0):
     call('glGenTextures',1,handle);call('glBindTexture',0xde1,get(handle))
-    call(upload,0xde1,0,0x1908,4,4,0,0x1908,typ,0)
+    call(upload,0xde1,0,fmt,w,h,0,fmt,typ,data)
     assert call('glGetError')==0
     return call('vglGetTexDataPointer',0xde1)
 # The pinned driver's raw packed allocation followed by RGBA8 fill does not
@@ -96,3 +97,20 @@ call('glTexSubImage2D_soloader',0xde1,0,0,0,4,4,0x1908,0x8033,packed)
 assert call('glGetError')==0
 for row in range(4): assert bytes(u.mem_read(ptr+row*32,16))==bytes([0,255,0,255])*4
 print('PASS: compiled loader and native VitaGL agree on RGBA8 storage, byte fills and converted packed fills; row pixels checked')
+# Native A8 (default; userdata/alpha_rgba.txt absent): a large mask keeps full
+# resolution at one byte per pixel in vitaGL's (1,1,1,a) format.
+U8_R111=0x00007000
+texture('glTexImage2D_pvz2',0x1401,0x1906,1024,2048)
+assert texture_format==U8_R111 and texture_size==(1024,2048) and gpu_size==1024*2048,(hex(texture_format),texture_size,gpu_size)
+# Unaligned widths use vitaGL's 8-pixel pitch for the image and its sub-image fills.
+mask=alloc(13*5);u.mem_write(mask,bytes(range(1,66)))
+ptr=texture('glTexImage2D_pvz2',0x1401,0x1906,13,5,mask)
+assert texture_format==U8_R111 and gpu_size==16*5
+for row in range(5): assert bytes(u.mem_read(ptr+row*16,13))==bytes(range(1+row*13,14+row*13)),row
+fill=alloc(6);u.mem_write(fill,bytes([200,201,202,210,211,212]))
+call('glTexSubImage2D_soloader',0xde1,0,9,3,3,2,0x1906,0x1401,fill)
+assert call('glGetError')==0
+assert bytes(u.mem_read(ptr+3*16+8,5))==bytes([3*13+9,200,201,202,3*13+13])
+assert bytes(u.mem_read(ptr+4*16+9,3))==bytes([210,211,212])
+assert bytes(u.mem_read(ptr+2*16,13))==bytes(range(27,40))
+print('PASS: native A8 masks allocate 1 byte per pixel at full size (1024x2048 = 2 MiB, U8_R111); image rows and sub-image fills land at the 8-pixel pitch')

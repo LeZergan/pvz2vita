@@ -196,6 +196,9 @@ locations migrate automatically; conflicting copies are preserved and reported.
   shaders are kept in `userdata/shader_cache/` for later launches. If graphics
   look wrong after changing tools or files, delete that folder; an empty
   `userdata/no_shader_cache.txt` turns the cache off.
+- Alpha masks and font glyphs are now kept as 8-bit GPU textures at full
+  resolution. If text or sprite edges look wrong, an empty
+  `userdata/alpha_rgba.txt` restores the older RGBA conversion; please report it.
 
 See [the private testing guide](docs/private-testing.md) for the current evidence
 and the short test route.

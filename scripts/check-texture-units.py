@@ -44,7 +44,8 @@ enum { GL_TEXTURE0=0x84c0, GL_TEXTURE_2D=0xde1, GL_ALPHA=0x1906, GL_RGBA=0x1908,
 typedef struct { int type; unsigned format, width, height; void *data; } SceGxmTexture;
 enum { SCE_GXM_TEXTURE_SWIZZLED=0, SCE_GXM_TEXTURE_LINEAR=0x60000000 };
 #define SCE_GXM_TEXTURE_BASE_FORMAT_ETC1 0x84000000u
-static SceGxmTexture mock_gxm; static int etc1_software=1;
+static SceGxmTexture mock_gxm; static int etc1_software=1, alpha8_expand=1;
+static int alpha8_expand_enabled(void) { return alpha8_expand; }   /* userdata/alpha_rgba.txt */
 static SceGxmTexture *vglGetGxmTexture(GLenum t) { return &mock_gxm; }
 static int sceGxmTextureGetType(const SceGxmTexture *t) { return t->type; }
 static unsigned sceGxmTextureGetFormat(const SceGxmTexture *t) { return t->format; }
@@ -65,7 +66,8 @@ static int fatal_expected;
 static unsigned fatal_image_limit;
 static void fatal_error(const char *fmt,...) { assert(fatal_expected && image_calls==fatal_image_limit); puts("PASS: unrecoverable allocation stops before invalid storage is used");exit(0); }
 #define telemetry_log(...) ((void)0)
-static int last_w,last_h,last_x,last_y,fail_conversion;
+static int last_w,last_h,last_x,last_y,last_level,fail_conversion;
+static GLenum last_format,last_internal;
 static unsigned char sample[4];
 static void glActiveTexture(GLenum unit) { if(unit>=GL_TEXTURE0 && unit<GL_TEXTURE0+16) active=unit-GL_TEXTURE0; }
 static void glBindTexture(GLenum target,GLuint id) { if(target==GL_TEXTURE_2D) bound[active]=id; }
@@ -76,13 +78,14 @@ static void glDeleteTextures(GLsizei n,const GLuint *ids) {
 static GLenum glGetError(void) { GLenum e=pending_error;pending_error=0;return e; }
 static GLenum drain_gl_errors_limited(void) { return glGetError(); }
 static void glTexSubImage2D(GLenum t,int l,int x,int y,int w,int h,GLenum f,GLenum ty,const void *p) {
-    ++calls; last_id=bound[active]; last_w=w; last_h=h; last_x=x; last_y=y;
-    assert(f==GL_RGBA && ty==GL_UNSIGNED_BYTE);
+    ++calls; last_id=bound[active]; last_w=w; last_h=h; last_x=x; last_y=y; last_level=l; last_format=f;
+    assert((f==GL_RGBA || f==GL_ALPHA) && ty==GL_UNSIGNED_BYTE);
     if(p && w && h) memcpy(sample,p,4);
 }
 static void glTexImage2D(GLenum t,int l,int in,int w,int h,int border,GLenum f,GLenum ty,const void *p) {
     ++image_calls;last_null=!p;
-    glTexSubImage2D(t,l,0,0,w,h,f,ty,p);
+    glTexSubImage2D(t,l,0,0,w,h,f,ty,p); last_internal=in;
+    assert(in==(GLint)f); /* storage always matches the data format here */
     if(fail_uploads) { --fail_uploads;pending_error=GL_OUT_OF_MEMORY; }
 }
 static void texlru_touch(GLuint t) {}
@@ -124,6 +127,7 @@ static void glCompressedTexImage2D(GLenum t,int l,GLenum f,int w,int h,int b,int
 '''
 c=re.sub(r'static int etc1_decode_enabled\(void\) \{.*?\n\}', 'static int etc1_decode_enabled(void) { return etc1_software; }', c, count=1, flags=re.S)
 assert 'return etc1_software;' in c
+assert 'static int alpha8_expand_enabled(void)' in source
 if 'static int etc1_payload_valid(' in source:c+=function('etc1_payload_valid')
 c+=function('etc1_sub_image_native')
 c+=function('glCompressedTexImage2D_soloader')+function('glCompressedTexSubImage2D_soloader')
@@ -213,6 +217,38 @@ int main(int argc,char **argv) {
     }
     uint8_t rgba[8*8*4], alpha[8*8];
     memset(rgba,91,sizeof(rgba)); for(int i=0;i<64;++i) alpha[i]=i;
+    if(!strcmp(scenario,"all") || !strcmp(scenario,"alpha-native")) {
+        /* Production default: A8 stays A8 at full resolution, no CPU pass. */
+        alpha8_expand=0; fail_conversion=1;
+        glBindTexture_soloader(GL_TEXTURE_2D,30);
+        unsigned filters=complete_filters, before=calls;
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_ALPHA,1024,2048,0,GL_ALPHA,GL_UNSIGNED_BYTE,NULL);
+        assert(calls==before+1 && last_w==1024 && last_h==2048 && last_null);
+        assert(last_internal==GL_ALPHA && last_format==GL_ALPHA && complete_filters>filters);
+        assert(!alpha8_is(30) && !dsamp_is(30) && !texfail_is(30) && !errors);
+        glTexSubImage2D_soloader(GL_TEXTURE_2D,0,4,6,8,8,GL_ALPHA,GL_UNSIGNED_BYTE,alpha);
+        assert(last_format==GL_ALPHA && last_x==4 && last_y==6 && last_w==8 && last_h==8);
+        assert(sample[0]==0 && sample[1]==1 && sample[3]==3);     /* raw coverage bytes */
+        glTexSubImage2D_soloader(GL_TEXTURE_2D,0,1023,2047,1,1,GL_ALPHA,GL_UNSIGNED_BYTE,alpha);
+        assert(last_x==1023 && last_y==2047 && last_w==1);          /* edge fills kept */
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,1,GL_ALPHA,512,1024,0,GL_ALPHA,GL_UNSIGNED_BYTE,NULL);
+        assert(last_level==1 && last_w==512 && last_internal==GL_ALPHA);   /* mips kept */
+        dsamp_mark(30);                                             /* stale mark from old storage */
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_ALPHA,8,8,0,GL_ALPHA,GL_UNSIGNED_BYTE,alpha);
+        assert(!dsamp_is(30) && last_w==8 && sample[2]==2 && !last_null);
+        fail_uploads=1; before=image_calls;
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_ALPHA,1024,1024,0,GL_ALPHA,GL_UNSIGNED_BYTE,NULL);
+        assert(image_calls==before+2 && last_w==1 && last_h==1 && last_internal==GL_RGBA);
+        assert(texfail_is(30) && errors==1);                        /* 1x1 placeholder */
+        before=calls;
+        glTexSubImage2D_soloader(GL_TEXTURE_2D,0,0,0,8,8,GL_ALPHA,GL_UNSIGNED_BYTE,alpha);
+        assert(calls==before);                                      /* no fill into the placeholder */
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_ALPHA,16,16,0,GL_ALPHA,GL_UNSIGNED_BYTE,NULL);
+        assert(!texfail_is(30) && last_w==16 && last_internal==GL_ALPHA);   /* recovers on respec */
+        GLuint gone=30; glDeleteTextures_soloader(1,&gone);
+        alpha8_expand=1; fail_conversion=0; errors=0;
+        puts("PASS: native A8 keeps full-size 1bpp storage, raw sub-image fills, mips, mark resets and OOM placeholder recovery");
+    }
     glBindTexture_soloader(GL_TEXTURE_2D,11);
     glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,8,8,0,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
     glActiveTexture_soloader(GL_TEXTURE0+1); glBindTexture_soloader(GL_TEXTURE_2D,12);

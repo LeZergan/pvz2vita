@@ -3068,15 +3068,26 @@ static int texfail_is(GLuint id) {
     return 0;
 }
 
-/* Textures the game created as GL_ALPHA (A8) that we re-route through RGBA.
- * WHY: on this vitaGL/GXM build, allocating a LARGE A8 texture corrupts vitaGL's
- * VRAM heap accounting (a 1024x2048 GL_ALPHA "consumed" ~73MB of a 77MB pool ->
- * free counter underflowed -> GPU crash), while 1024x1024 A8 was fine. vitaGL's
- * RGBA path is rock-solid, so we allocate these as RGBA8 and expand every A8
- * fill to (255,255,255, alpha). PvZ2's shaders sample only `.a` from these
- * (Tex1 alpha masks / font glyph coverage), so RGB is irrelevant. Cost: 4x the
- * texture memory — acceptable for the handful of mask atlases; the OOM/dsamp
- * fallbacks catch it if VRAM gets tight. */
+/* GL_ALPHA (A8) textures: PvZ2's alpha masks for ETC1 colour atlases and its
+ * font glyph coverage. They are stored natively by default: the pinned vitaGL
+ * allocates A8 at one byte per pixel (8-pixel aligned pitch), samples it as
+ * SCE_GXM_TEXTURE_FORMAT_U8_R111 = (1,1,1,a), and copies A8 sub-image rows
+ * directly. That samples exactly like the old RGBA expansion below at a
+ * quarter of its memory, and large masks keep full resolution instead of
+ * being halved to fit.
+ *
+ * The expansion is kept behind userdata/alpha_rgba.txt. It worked around an
+ * early-port vitaGL build whose large A8 allocations broke its heap
+ * accounting: storage is RGBA8 and every A8 fill becomes (255,255,255,a),
+ * halving masks of 1024+ pixels. Its textures are tracked in s_alpha8. */
+static int alpha8_expand_enabled(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        cached = file_exists(DATA_PATH "alpha_rgba.txt");
+        if (cached) telemetry_log("TEXTURE", "A8 masks expanded to RGBA8 by alpha_rgba.txt");
+    }
+    return cached;
+}
 static GLuint s_alpha8[DSAMP_SLOTS];
 static void alpha8_mark(GLuint id) {
     if (!id) return;
@@ -3150,9 +3161,24 @@ static void glTexImage2D_pvz2_impl(GLenum target, GLint level, GLint internalfor
                s_count, (int)width, (int)height, (unsigned)internalformat,
                (unsigned)format, (unsigned)type, pixels);
 
-    /* GL_ALPHA (A8) -> RGBA8: vitaGL's A8 path corrupts the VRAM heap on large A8
-     * textures (see s_alpha8 note) -> GPU crash. Re-route through the solid RGBA
-     * path; mark the texture so glTexSubImage2D fills expand their A8 data too. */
+    /* Native A8 storage (see alpha8_expand_enabled). Sub-image fills reach
+     * vitaGL's direct A8 row copy because these textures are not in s_alpha8. */
+    if (target == GL_TEXTURE_2D && !alpha8_is(s_texlru_bound) && !alpha8_expand_enabled() &&
+        (format == GL_ALPHA || internalformat == GL_ALPHA) && type == GL_UNSIGNED_BYTE) {
+        (void)drain_gl_errors_limited();
+        glTexImage2D(target, level, GL_ALPHA, width, height, border, GL_ALPHA, GL_UNSIGNED_BYTE, pixels);
+        GLenum ae = glGetError();
+        texture_error(ae, width, height);
+        if (ae != GL_NO_ERROR) {
+            if (level == 0) texture_placeholder(target, width, height);
+            return;
+        }
+        force_complete_filter(target);
+        return;
+    }
+
+    /* Optional A8 -> RGBA8 expansion; mark the texture so glTexSubImage2D
+     * fills expand their A8 data too. */
     if (target == GL_TEXTURE_2D && (level == 0 || alpha8_is(s_texlru_bound)) &&
         (format == GL_ALPHA || internalformat == GL_ALPHA) && type == GL_UNSIGNED_BYTE) {
         alpha8_mark((GLuint)s_texlru_bound);
