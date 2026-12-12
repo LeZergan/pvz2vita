@@ -199,6 +199,9 @@ locations migrate automatically; conflicting copies are preserved and reported.
 - Alpha masks and font glyphs are now kept as 8-bit GPU textures at full
   resolution. If text or sprite edges look wrong, an empty
   `userdata/alpha_rgba.txt` restores the older RGBA conversion; please report it.
+- 16-bit (RGBA4444/RGB565) art is likewise kept in its own 2-byte format. If
+  colors or edges look wrong, an empty `userdata/packed_rgba.txt` restores the
+  RGBA conversion; please report it.
 
 See [the private testing guide](docs/private-testing.md) for the current evidence
 and the short test route.

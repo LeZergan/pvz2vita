@@ -114,3 +114,33 @@ assert bytes(u.mem_read(ptr+3*16+8,5))==bytes([3*13+9,200,201,202,3*13+13])
 assert bytes(u.mem_read(ptr+4*16+9,3))==bytes([210,211,212])
 assert bytes(u.mem_read(ptr+2*16,13))==bytes(range(27,40))
 print('PASS: native A8 masks allocate 1 byte per pixel at full size (1024x2048 = 2 MiB, U8_R111); image rows and sub-image fills land at the 8-pixel pitch')
+# Native 16-bit images (default; userdata/packed_rgba.txt absent): vitaGL keeps
+# the GL bit layout at 2 bytes per pixel and an 8-pixel pitch.
+U4U4U4U4_RGBA=0x02002000;U5U6U5_RGB=0x05001000
+def rows16(ptr,w,h):return [struct.unpack('<%dH'%w,bytes(u.mem_read(ptr+r*16*2,w*2))) for r in range(h)]
+src=[(0x1000+i*0x111)&0xffff for i in range(13*5)]
+img=alloc(13*5*2);u.mem_write(img,struct.pack('<%dH'%len(src),*src))
+ptr=texture('glTexImage2D_pvz2',0x8033,0x1908,13,5,img)
+assert texture_format==U4U4U4U4_RGBA and texture_size==(13,5) and gpu_size==16*5*2,(hex(texture_format),gpu_size)
+assert rows16(ptr,13,5)==[tuple(src[r*13:r*13+13]) for r in range(5)]
+fill=alloc(12);u.mem_write(fill,struct.pack('<6H',0xa1a1,0xa2a2,0xa3a3,0xb1b1,0xb2b2,0xb3b3))
+call('glTexSubImage2D_soloader',0xde1,0,9,3,3,2,0x1908,0x8033,fill)
+assert call('glGetError')==0
+r=rows16(ptr,13,5)
+assert r[3][8:13]==(src[3*13+8],0xa1a1,0xa2a2,0xa3a3,src[3*13+12]) and r[4][9:12]==(0xb1b1,0xb2b2,0xb3b3)
+assert r[2]==tuple(src[26:39])
+rgba=alloc(8);u.mem_write(rgba,bytes([17,34,51,255,255,255,255,0]))
+call('glTexSubImage2D_soloader',0xde1,0,0,0,2,1,0x1908,0x1401,rgba)
+assert call('glGetError')==0 and rows16(ptr,2,1)[0]==(0x123f,0xfff0)
+before=bytes(u.mem_read(ptr,16*5*2))
+call('glTexSubImage2D_soloader',0xde1,0,0,0,4,4,0x1906,0x1401,rgba)   # A8 cannot fill 4444 storage
+assert bytes(u.mem_read(ptr,16*5*2))==before
+px=[(i*0x0841)&0xffff for i in range(13*5)]
+img=alloc(13*5*2);u.mem_write(img,struct.pack('<%dH'%len(px),*px))
+ptr=texture('glTexImage2D_pvz2',0x8363,0x1907,13,5,img)
+assert texture_format==U5U6U5_RGB and gpu_size==16*5*2,(hex(texture_format),gpu_size)
+assert rows16(ptr,13,5)==[tuple(px[r*13:r*13+13]) for r in range(5)]
+u.mem_write(rgba,bytes([255,128,0,9]))
+call('glTexSubImage2D_soloader',0xde1,0,12,4,1,1,0x1908,0x1401,rgba)
+assert call('glGetError')==0 and rows16(ptr,13,5)[4][12]==0xfc00 and rows16(ptr,13,5)[4][11]==px[4*13+11]
+print('PASS: native RGBA4444/RGB565 images keep 2 bytes per pixel in GL bit order at the 8-pixel pitch; matching fills land raw, RGBA8 fills are packed, an A8 fill is refused')

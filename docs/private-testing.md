@@ -8,14 +8,16 @@ and create `ux0:data/pvz2/logging/` for the first runs.
 1. Launch. Confirm `loader.log` shows `452-v1.1-rc30`. Text, shadows, glows
    and other soft edges must look as in RC29. If edges turn into boxes or go
    missing, create `userdata/alpha_rgba.txt`, relaunch and report both results.
+   For wrong colors or banding, try `userdata/packed_rgba.txt` the same way.
 2. Play a level, close the game and relaunch. The second launch should log
    `[SHADERS] ... disk_hit=` above zero and reach the map at least as fast.
    Deleting `userdata/shader_cache/` must be harmless.
 3. Complete a level, close from the PS button menu and relaunch: progress must
    remain. A `[SAVE]` line reporting a failed write or rollback is a bug report.
 4. Play a busy wave and Zen Garden. Compare smoothness with RC29 on the same
-   save. Frame reports' `[GPU]` line shows `vtx_over` (should stay 0) and
-   `big_rgba_half` (art halved for lack of memory; should usually be 0).
+   save. Frame reports' `[GPU]` line shows `vtx_over` (should stay 0),
+   `big_rgba_half` (art halved for lack of memory; should usually be 0) and
+   `tex16` (16-bit images kept native; report the value either way).
 5. Check pause, suspend/resume, audio, pointer/touch, seed-tray controls,
    the boot settings and keyboard input as in RC29.
 

@@ -39,13 +39,16 @@ enum { GL_TEXTURE0=0x84c0, GL_TEXTURE_2D=0xde1, GL_ALPHA=0x1906, GL_RGBA=0x1908,
        GL_UNSIGNED_SHORT_5_6_5=0x8363, GL_BGRA_EXT=0x80e1, GL_ACTIVE_TEXTURE=1,
        GL_TEXTURE_BINDING_2D=2, GL_NO_ERROR=0, GL_OUT_OF_MEMORY=0x505,
        VGL_MEM_VRAM=0, VGL_MEM_RAM=1, GL_INVALID_VALUE=0x501, GL_ETC1_RGB8_OES=0x8d64,
-       GL_INVALID_ENUM=0x500, GL_INVALID_OPERATION=0x502 };
+       GL_INVALID_ENUM=0x500, GL_INVALID_OPERATION=0x502, GL_UNSIGNED_SHORT_5_5_5_1=0x8034 };
 /* Mocked GXM texture behind vitaGL's binding, for native ETC1 updates. */
 typedef struct { int type; unsigned format, width, height; void *data; } SceGxmTexture;
 enum { SCE_GXM_TEXTURE_SWIZZLED=0, SCE_GXM_TEXTURE_LINEAR=0x60000000 };
 #define SCE_GXM_TEXTURE_BASE_FORMAT_ETC1 0x84000000u
-static SceGxmTexture mock_gxm; static int etc1_software=1, alpha8_expand=1;
+enum { SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_RGBA=0x02002000u, SCE_GXM_TEXTURE_FORMAT_U5U6U5_RGB=0x05001000u,
+       SCE_GXM_TEXTURE_FORMAT_U5U5U5U1_RGBA=0x04002000u, MOCK_RGBA8=0x0c000000u, MOCK_A8=0x00007000u };
+static SceGxmTexture mock_gxm; static int etc1_software=1, alpha8_expand=1, packed_expand=0;
 static int alpha8_expand_enabled(void) { return alpha8_expand; }   /* userdata/alpha_rgba.txt */
+static int packed_expand_enabled(void) { return packed_expand; }   /* userdata/packed_rgba.txt */
 static SceGxmTexture *vglGetGxmTexture(GLenum t) { return &mock_gxm; }
 static int sceGxmTextureGetType(const SceGxmTexture *t) { return t->type; }
 static unsigned sceGxmTextureGetFormat(const SceGxmTexture *t) { return t->format; }
@@ -67,7 +70,7 @@ static unsigned fatal_image_limit;
 static void fatal_error(const char *fmt,...) { assert(fatal_expected && image_calls==fatal_image_limit); puts("PASS: unrecoverable allocation stops before invalid storage is used");exit(0); }
 #define telemetry_log(...) ((void)0)
 static int last_w,last_h,last_x,last_y,last_level,fail_conversion;
-static GLenum last_format,last_internal;
+static GLenum last_format,last_internal,last_type;
 static unsigned char sample[4];
 static void glActiveTexture(GLenum unit) { if(unit>=GL_TEXTURE0 && unit<GL_TEXTURE0+16) active=unit-GL_TEXTURE0; }
 static void glBindTexture(GLenum target,GLuint id) { if(target==GL_TEXTURE_2D) bound[active]=id; }
@@ -78,12 +81,25 @@ static void glDeleteTextures(GLsizei n,const GLuint *ids) {
 static GLenum glGetError(void) { GLenum e=pending_error;pending_error=0;return e; }
 static GLenum drain_gl_errors_limited(void) { return glGetError(); }
 static void glTexSubImage2D(GLenum t,int l,int x,int y,int w,int h,GLenum f,GLenum ty,const void *p) {
-    ++calls; last_id=bound[active]; last_w=w; last_h=h; last_x=x; last_y=y; last_level=l; last_format=f;
-    assert((f==GL_RGBA || f==GL_ALPHA) && ty==GL_UNSIGNED_BYTE);
+    ++calls; last_id=bound[active]; last_w=w; last_h=h; last_x=x; last_y=y; last_level=l; last_format=f; last_type=ty;
+    /* Like vitaGL, 16-bit storage takes rows byte for byte: only its own layout. */
+    switch(mock_gxm.format) {
+    case SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_RGBA: assert(f==GL_RGBA && ty==GL_UNSIGNED_SHORT_4_4_4_4); break;
+    case SCE_GXM_TEXTURE_FORMAT_U5U6U5_RGB: assert(f==GL_RGB && ty==GL_UNSIGNED_SHORT_5_6_5); break;
+    case SCE_GXM_TEXTURE_FORMAT_U5U5U5U1_RGBA: assert(f==GL_RGBA && ty==GL_UNSIGNED_SHORT_5_5_5_1); break;
+    default: assert((f==GL_RGBA || f==GL_ALPHA) && ty==GL_UNSIGNED_BYTE);
+    }
     if(p && w && h) memcpy(sample,p,4);
 }
 static void glTexImage2D(GLenum t,int l,int in,int w,int h,int border,GLenum f,GLenum ty,const void *p) {
     ++image_calls;last_null=!p;
+    if(l==0) {   /* vitaGL's storage choice for this format pair (fast_store) */
+        mock_gxm.type=SCE_GXM_TEXTURE_LINEAR; mock_gxm.width=w; mock_gxm.height=h; mock_gxm.data=&mock_gxm;
+        mock_gxm.format=ty==GL_UNSIGNED_SHORT_4_4_4_4 ? SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_RGBA :
+                        ty==GL_UNSIGNED_SHORT_5_6_5 ? SCE_GXM_TEXTURE_FORMAT_U5U6U5_RGB :
+                        ty==GL_UNSIGNED_SHORT_5_5_5_1 ? SCE_GXM_TEXTURE_FORMAT_U5U5U5U1_RGBA :
+                        f==GL_ALPHA ? MOCK_A8 : MOCK_RGBA8;
+    }
     glTexSubImage2D(t,l,0,0,w,h,f,ty,p); last_internal=in;
     assert(in==(GLint)f); /* storage always matches the data format here */
     if(fail_uploads) { --fail_uploads;pending_error=GL_OUT_OF_MEMORY; }
@@ -98,7 +114,7 @@ static int gl_verbose_diag_enabled(void) { return 0; }
 static size_t mock_free=1000000;   /* per vitaGL pool */
 static size_t vglMemFree(int t) { return mock_free; }
 enum { VGL_MEM_PHYCONT=2 };
-static unsigned pvz2_large_full, pvz2_large_halved;
+static unsigned pvz2_large_full, pvz2_large_halved, pvz2_tex16_native;
 static void texture_error(GLenum e,int w,int h) { if(e) ++errors; }
 #define l_info(...) ((void)0)
 #define l_warn(...) ((void)0)
@@ -114,10 +130,10 @@ c+=re.search(r'(?m)^#define PVZ2_TEXTURE_HEADROOM .*$',source).group(0)+'\n'
 for name in ['rgba8888_byte_count','convert_rgba4444_to_rgba8888','convert_rgb565_to_rgba8888','gl_texture_unit_index','glActiveTexture_soloader','glBindTexture_soloader',
              'texture_sync_upload_binding','dsamp_mark','dsamp_is','alpha8_mark','alpha8_is',
              'texfail_mark','texfail_is','texture_marks_reset','glDeleteTextures_soloader',
-             'downsample_rgba8888_2x',*(['texture_reduce_dimensions'] if 'static int texture_reduce_dimensions(' in source else []),'glTexImage2D_pvz2_impl','glTexSubImage2D_soloader']:
+             'downsample_rgba8888_2x','packed_storage_type','packed_type_format','pack_rgba8888',*(['texture_large_decision'] if 'static int texture_large_decision(' in source else []),*(['texture_reduce_dimensions'] if 'static int texture_reduce_dimensions(' in source else []),'glTexImage2D_pvz2_impl','glTexSubImage2D_soloader']:
     if name=='glTexImage2D_pvz2_impl' and 'static void texture_placeholder(' in source:c+=function('texture_placeholder')
     c+=function(name)
-c+=source[(source.index('static const int k_etc1_mod') if 'static const int k_etc1_mod' in source else source.index('static uint8_t *g_etc1_scratch')):(source.index('static int texture_reduce_dimensions(') if 'static int texture_reduce_dimensions(' in source else source.index('static void texture_marks_reset(GLuint id);'))]
+c+=source[(source.index('static const int k_etc1_mod') if 'static const int k_etc1_mod' in source else source.index('static uint8_t *g_etc1_scratch')):(source.index('#define PVZ2_TEXTURE_HEADROOM') if '#define PVZ2_TEXTURE_HEADROOM' in source else source.index('static void texture_marks_reset(GLuint id);'))]
 c+=r'''
 static int gl_get_int_for_diag(GLenum n,GLenum *err) { return bound[active]; }
 static void gl_tex_mark_pot(GLuint id,int w,int h) {}
@@ -321,15 +337,82 @@ int main(int argc,char **argv) {
         assert(calls==before+1);
     }
     if(!strcmp(scenario,"all") || !strcmp(scenario,"packed")) {
-        uint16_t packed[16];for(unsigned i=0;i<16;i++)packed[i]=0xf00f;
+        uint16_t packed[16], got; unsigned char rgba8[16*4];
+        unsigned tex16=pvz2_tex16_native;
+        /* Storage without data stays RGBA8 (render-target safe); 16-bit fills convert. */
+        for(unsigned i=0;i<16;i++)packed[i]=0xf00f;
         glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,4,4,0,GL_RGBA,GL_UNSIGNED_SHORT_4_4_4_4,NULL);
+        assert(last_null && last_type==GL_UNSIGNED_BYTE && mock_gxm.format==MOCK_RGBA8);
         glTexSubImage2D_soloader(GL_TEXTURE_2D,0,0,0,4,4,GL_RGBA,GL_UNSIGNED_SHORT_4_4_4_4,packed);
-        assert(sample[0]==255 && !sample[1] && !sample[2] && sample[3]==255);
+        assert(last_type==GL_UNSIGNED_BYTE && sample[0]==255 && !sample[1] && !sample[2] && sample[3]==255);
+        /* 565 images keep their 2-byte layout; matching fills are copied as-is. */
         for(unsigned i=0;i<16;i++)packed[i]=0x07e0;
+        unsigned images=image_calls;
         glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGB,4,4,0,GL_RGB,GL_UNSIGNED_SHORT_5_6_5,packed);
-        assert(!sample[0] && sample[1]==255 && !sample[2] && sample[3]==255);
+        assert(image_calls==images+1 && last_internal==GL_RGB && last_type==GL_UNSIGNED_SHORT_5_6_5);
+        assert(mock_gxm.format==SCE_GXM_TEXTURE_FORMAT_U5U6U5_RGB && pvz2_tex16_native==tex16+1);
+        memcpy(&got,sample,2); assert(got==0x07e0);
+        packed[0]=0x1234;
+        glTexSubImage2D_soloader(GL_TEXTURE_2D,0,1,2,2,2,GL_RGB,GL_UNSIGNED_SHORT_5_6_5,packed);
+        memcpy(&got,sample,2); assert(last_type==GL_UNSIGNED_SHORT_5_6_5 && got==0x1234 && last_x==1 && last_y==2);
+        /* RGBA8 fills are rounded into the stored layout. */
+        for(unsigned i=0;i<16;i++){rgba8[i*4]=255;rgba8[i*4+1]=128;rgba8[i*4+2]=0;rgba8[i*4+3]=7;}
+        glTexSubImage2D_soloader(GL_TEXTURE_2D,0,0,0,4,4,GL_RGBA,GL_UNSIGNED_BYTE,rgba8);
+        memcpy(&got,sample,2); assert(last_type==GL_UNSIGNED_SHORT_5_6_5 && last_format==GL_RGB && got==0xfc00);
+        /* 4444 images: native, then a cross-format 565 fill and an RGBA8 fill pack to 4444. */
+        for(unsigned i=0;i<16;i++)packed[i]=0x48c3;
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,4,4,0,GL_RGBA,GL_UNSIGNED_SHORT_4_4_4_4,packed);
+        assert(last_type==GL_UNSIGNED_SHORT_4_4_4_4 && mock_gxm.format==SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_RGBA);
+        for(unsigned i=0;i<16;i++)packed[i]=0xf800;
         glTexSubImage2D_soloader(GL_TEXTURE_2D,0,0,0,4,4,GL_RGB,GL_UNSIGNED_SHORT_5_6_5,packed);
-        assert(!sample[0] && sample[1]==255 && !sample[2] && sample[3]==255);
+        memcpy(&got,sample,2); assert(last_type==GL_UNSIGNED_SHORT_4_4_4_4 && got==0xf00f);
+        for(unsigned i=0;i<16;i++){rgba8[i*4]=17;rgba8[i*4+1]=34;rgba8[i*4+2]=51;rgba8[i*4+3]=255;}
+        glTexSubImage2D_soloader(GL_TEXTURE_2D,0,0,0,4,4,GL_RGBA,GL_UNSIGNED_BYTE,rgba8);
+        memcpy(&got,sample,2); assert(got==0x123f);
+        /* Every expanded 4-bit level packs back to itself. */
+        for(unsigned v=0;v<16;v++){rgba8[0]=rgba8[1]=rgba8[2]=rgba8[3]=(unsigned char)(v*17);
+            glTexSubImage2D_soloader(GL_TEXTURE_2D,0,0,0,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgba8);
+            memcpy(&got,sample,2); assert(got==v*0x1111);}
+        /* A fill that cannot be expressed in the storage layout never reaches it. */
+        unsigned before=calls, errs=errors;
+        glTexSubImage2D_soloader(GL_TEXTURE_2D,0,0,0,4,4,GL_ALPHA,GL_UNSIGNED_BYTE,rgba8);
+        glTexSubImage2D_soloader(GL_TEXTURE_2D,0,0,0,4,4,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+        assert(calls==before && errors==errs+2);
+        fail_conversion=0; errors=0;
+        /* Mip levels follow the base storage: native on 4444, RGBA8 after a converted base. */
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,1,GL_RGBA,2,2,0,GL_RGBA,GL_UNSIGNED_SHORT_4_4_4_4,packed);
+        assert(last_level==1 && last_type==GL_UNSIGNED_SHORT_4_4_4_4);
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,4,4,0,GL_RGBA,GL_UNSIGNED_SHORT_4_4_4_4,NULL);
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,1,GL_RGBA,2,2,0,GL_RGBA,GL_UNSIGNED_SHORT_4_4_4_4,packed);
+        assert(last_level==1 && last_type==GL_UNSIGNED_BYTE);
+        /* Native RGBA5551 (vitaGL's own path) also gets packed RGBA8 fills. */
+        for(unsigned i=0;i<16;i++)packed[i]=0xffff;
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,4,4,0,GL_RGBA,GL_UNSIGNED_SHORT_5_5_5_1,packed);
+        assert(mock_gxm.format==SCE_GXM_TEXTURE_FORMAT_U5U5U5U1_RGBA);
+        rgba8[0]=255;rgba8[1]=0;rgba8[2]=0;rgba8[3]=128;
+        glTexSubImage2D_soloader(GL_TEXTURE_2D,0,0,0,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgba8);
+        memcpy(&got,sample,2); assert(last_type==GL_UNSIGNED_SHORT_5_5_5_1 && got==0xf801);
+        /* A failed native allocation retries through the RGBA8 route. */
+        uint16_t *img=calloc(64*64,2); assert(img); fail_uploads=1; images=image_calls;
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,64,64,0,GL_RGBA,GL_UNSIGNED_SHORT_4_4_4_4,img);
+        assert(image_calls==images+2 && last_type==GL_UNSIGNED_BYTE && last_w==64 && !texfail_is(12));
+        errors=0;
+        /* Large art: native while 2 bytes per pixel leave the headroom, else RGBA8 halving. */
+        uint16_t *large=calloc(1024*1024,2); assert(large);
+        const size_t need=1024u*1024u*2u; pvz2_large_full=pvz2_large_halved=0;
+        mock_free=(need+PVZ2_TEXTURE_HEADROOM+2)/3;
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,1024,1024,0,GL_RGBA,GL_UNSIGNED_SHORT_4_4_4_4,large);
+        assert(last_w==1024 && last_type==GL_UNSIGNED_SHORT_4_4_4_4 && pvz2_large_full==1 && !pvz2_large_halved);
+        mock_free=(need+PVZ2_TEXTURE_HEADROOM)/3-1;
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,1024,1024,0,GL_RGBA,GL_UNSIGNED_SHORT_4_4_4_4,large);
+        assert(last_w==512 && last_type==GL_UNSIGNED_BYTE && dsamp_is(12) && pvz2_large_full==1 && pvz2_large_halved==1);
+        mock_free=1000000; pvz2_large_full=pvz2_large_halved=0;
+        /* userdata/packed_rgba.txt restores the RGBA8 expansion. */
+        packed_expand=1;
+        glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGB,4,4,0,GL_RGB,GL_UNSIGNED_SHORT_5_6_5,packed);
+        assert(last_type==GL_UNSIGNED_BYTE && last_internal==GL_RGBA && mock_gxm.format==MOCK_RGBA8);
+        packed_expand=0; free(img); free(large);
+        puts("PASS: 16-bit images stored natively (4444/565, 5551 fills); matching fills copied, RGBA8 fills rounded, unrepresentable fills rejected; empty storage, mips, OOM retry, memory pressure and opt-out keep RGBA8");
     }
     if(!strcmp(scenario,"all") || !strcmp(scenario,"oom-conversion")) {
         unsigned char big[64*64*4];memset(big,1,sizeof(big));

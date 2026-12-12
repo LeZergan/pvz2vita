@@ -474,7 +474,7 @@ static void run_frame_loop(void) {
             pvz2_threads_format_stats(threads, sizeof(threads));
             char pixels[144];
             pvz2_pixels_format_stats(pixels, sizeof(pixels));
-            char gpu_mem[112];
+            char gpu_mem[128];
             extern void pvz2_gl_memory_stats(char *, size_t);
             pvz2_gl_memory_stats(gpu_mem, sizeof(gpu_mem));
             char touch_stats[160];

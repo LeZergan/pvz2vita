@@ -8,8 +8,9 @@ only; no loading, memory or FPS result has been measured on a Vita.
   a failed write is reported to the game instead of a false success.
 - **Frame pacing:** each frame is released on a display vblank, every second
   one, instead of drifting against a 33.3 ms timer.
-- **Textures:** ETC1 art is sampled natively by the GPU and alpha masks stay 8-bit,
-  both at full resolution, instead of being expanded to RGBA. Large RGBA art is
+- **Textures:** ETC1 art is sampled natively by the GPU, alpha masks stay 8-bit
+  and RGBA4444/RGB565 art stays 16-bit, all at full resolution, instead of being
+  expanded to RGBA. Large RGBA art is
   halved only when graphics memory would otherwise run out (previously always).
 - **Shaders:** compiled shader pairs are stored in `userdata/shader_cache/` and
   reused on later launches, avoiding repeat compiles.

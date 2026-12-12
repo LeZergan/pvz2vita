@@ -73,12 +73,14 @@ CPU uses 500 MHz if accepted by the system, otherwise 444 MHz.
 Idle reduction stops at 444 MHz; heavy frames restore the accepted ceiling.
 No clock plugin is installed or modified by this VPK.
 Normal play disables diagnostic file writes, the stall observer and profiling.
-ETC1 art and alpha masks stay compressed/native on the GPU at full resolution.
+ETC1 art, alpha masks and 16-bit art stay in their native GPU formats at full
+resolution.
 Large RGBA art is halved only when graphics memory would otherwise run short.
 Compiled shaders are kept in userdata/shader_cache/, so later launches skip
 recompiling them. Deleting that folder is safe; it is rebuilt as needed.
 Fallback switches (create an empty file in userdata/, relaunch, delete to undo):
   alpha_rgba.txt       old RGBA expansion of alpha masks
+  packed_rgba.txt      old RGBA expansion of 16-bit (4444/565) art
   no_shader_cache.txt  compile shaders every launch, keep nothing on disk
   tex_full.txt         never halve large RGBA art
   tex_dsamp_min.txt    containing a size such as 1024: always halve RGBA art

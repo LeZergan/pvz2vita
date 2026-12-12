@@ -1446,6 +1446,7 @@ extern uint32_t circular_data_pool_size;
 extern uint8_t gxm_display_buffer_count;       /* vitaGL (gxm.c) */
 static uint32_t pvz2_vertex_peak, pvz2_vertex_overruns;
 static unsigned pvz2_large_full, pvz2_large_halved;   /* texture_reduce_dimensions */
+static unsigned pvz2_tex16_native;   /* native 16-bit images, glTexImage2D_pvz2_impl */
 
 /* Called just before vglSwapBuffers, which starts the next frame's slice. */
 static void pvz2_vertex_pool_sample(void) {
@@ -1457,9 +1458,9 @@ static void pvz2_vertex_pool_sample(void) {
 }
 
 void pvz2_gl_memory_stats(char *out, size_t size) {
-    snprintf(out, size, "vtx_peak=%uKiB vtx_over=%u big_rgba_full=%u big_rgba_half=%u",
+    snprintf(out, size, "vtx_peak=%uKiB vtx_over=%u big_rgba_full=%u big_rgba_half=%u tex16=%u",
              (unsigned)(pvz2_vertex_peak / 1024u), (unsigned)pvz2_vertex_overruns,
-             pvz2_large_full, pvz2_large_halved);
+             pvz2_large_full, pvz2_large_halved, pvz2_tex16_native);
     pvz2_vertex_peak = 0;
     pvz2_vertex_overruns = 0;
 }
@@ -2684,35 +2685,38 @@ static int etc1_decode_enabled(void) {
     return e;
 }
 
-/* Large data-bearing RGBA8 art (1024+ in both dimensions) keeps full
- * resolution while vitaGL's texture pools (VRAM, then RAM, then PHYCONT) would
- * still have PVZ2_TEXTURE_HEADROOM free after the upload. The headroom keeps
- * room for render targets and draw-time fallback allocations, whose failure
- * crashes inside vitaGL instead of returning GL_OUT_OF_MEMORY. Under that
- * pressure the art is halved. tex_full.txt never halves; tex_dsamp_min.txt
- * always halves from the size it names, as older builds did. */
+/* Large data-bearing art (1024+ in both dimensions) keeps full resolution
+ * while vitaGL's texture pools (VRAM, then RAM, then PHYCONT) would still have
+ * PVZ2_TEXTURE_HEADROOM free after the upload. The headroom keeps room for
+ * render targets and draw-time fallback allocations, whose failure crashes
+ * inside vitaGL instead of returning GL_OUT_OF_MEMORY. Under that pressure the
+ * art is halved as RGBA8. tex_full.txt never halves; tex_dsamp_min.txt always
+ * halves from the size it names, as older builds did.
+ * Returns -1 for an image below that size, else 1 to halve, 0 to keep. */
 #define PVZ2_TEXTURE_HEADROOM (32u * 1024u * 1024u)
-static int texture_reduce_dimensions(int width, int height) {
-        static int g_tex_dsamp_min = -1, g_tex_dsamp_forced = 0;
-        if (g_tex_dsamp_min < 0) {
-            g_tex_dsamp_min = 1024;
-            FILE *tf = fopen(DATA_PATH "tex_full.txt", "r");
-            if (tf) { fclose(tf); g_tex_dsamp_min = 1 << 30; }  /* disabled */
-            FILE *mf = fopen(DATA_PATH "tex_dsamp_min.txt", "r");
-            if (mf) {
-                int v = 0;
-                if (fscanf(mf, "%d", &v) == 1 && v >= 64 && v <= 4096) { g_tex_dsamp_min = v; g_tex_dsamp_forced = 1; }
-                fclose(mf);
-            }
+static int texture_large_decision(int width, int height, unsigned bytes_per_pixel) {
+    static int g_tex_dsamp_min = -1, g_tex_dsamp_forced = 0;
+    if (g_tex_dsamp_min < 0) {
+        g_tex_dsamp_min = 1024;
+        FILE *tf = fopen(DATA_PATH "tex_full.txt", "r");
+        if (tf) { fclose(tf); g_tex_dsamp_min = 1 << 30; }  /* disabled */
+        FILE *mf = fopen(DATA_PATH "tex_dsamp_min.txt", "r");
+        if (mf) {
+            int v = 0;
+            if (fscanf(mf, "%d", &v) == 1 && v >= 64 && v <= 4096) { g_tex_dsamp_min = v; g_tex_dsamp_forced = 1; }
+            fclose(mf);
         }
-    if (width < g_tex_dsamp_min || height < g_tex_dsamp_min) return 0;
-    int halve = g_tex_dsamp_forced;
-    if (!halve) {
-        const size_t need = (((size_t)width + 7u) & ~(size_t)7u) * (size_t)height * 4u;
-        const size_t avail = vglMemFree(VGL_MEM_VRAM) + vglMemFree(VGL_MEM_RAM) +
-                             vglMemFree(VGL_MEM_PHYCONT);
-        halve = avail < need + PVZ2_TEXTURE_HEADROOM;
     }
+    if (width < g_tex_dsamp_min || height < g_tex_dsamp_min) return -1;
+    if (g_tex_dsamp_forced) return 1;
+    const size_t need = (((size_t)width + 7u) & ~(size_t)7u) * (size_t)height * bytes_per_pixel;
+    const size_t avail = vglMemFree(VGL_MEM_VRAM) + vglMemFree(VGL_MEM_RAM) +
+                         vglMemFree(VGL_MEM_PHYCONT);
+    return avail < need + PVZ2_TEXTURE_HEADROOM;
+}
+static int texture_reduce_dimensions(int width, int height) {
+    const int halve = texture_large_decision(width, height, 4u);
+    if (halve < 0) return 0;
     if (halve) ++pvz2_large_halved; else ++pvz2_large_full;
     return halve;
 }
@@ -3164,6 +3168,64 @@ static int alpha8_is(GLuint id) {
     }
     return 0;
 }
+/* RGBA4444, RGB565 and RGBA5551 images are stored natively at 2 bytes per
+ * pixel: vitaGL maps them to SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_RGBA,
+ * U5U6U5_RGB and U5U5U5U1_RGBA, the GL bit layouts. That samples the values
+ * the old RGBA8 expansion produced, at half its memory and with no CPU
+ * conversion or heap copy per upload.
+ *
+ * vitaGL copies any sub-image into such storage byte for byte, as if it had
+ * the storage's own layout. Fills of another format are therefore packed to
+ * that layout first (the RGBA4/RGB565 quantization GLES applies) or rejected,
+ * never handed over raw. Storage created without data stays RGBA8: it can
+ * become a render target, and RC12 validated that path. The RGBA8 expansion
+ * for images with data returns with userdata/packed_rgba.txt. */
+static int packed_expand_enabled(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        cached = file_exists(DATA_PATH "packed_rgba.txt");
+        if (cached) telemetry_log("TEXTURE", "16-bit textures expanded to RGBA8 by packed_rgba.txt");
+    }
+    return cached;
+}
+/* The GL type matching the bound texture's native 16-bit storage, else 0. */
+static GLenum packed_storage_type(GLenum target) {
+    if (target != GL_TEXTURE_2D) return 0;
+    SceGxmTexture *gxm = vglGetGxmTexture(target);
+    if (!gxm || !sceGxmTextureGetData(gxm)) return 0;
+    switch ((uint32_t)sceGxmTextureGetFormat(gxm)) {
+    case (uint32_t)SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_RGBA: return GL_UNSIGNED_SHORT_4_4_4_4;
+    case (uint32_t)SCE_GXM_TEXTURE_FORMAT_U5U6U5_RGB: return GL_UNSIGNED_SHORT_5_6_5;
+    case (uint32_t)SCE_GXM_TEXTURE_FORMAT_U5U5U5U1_RGBA: return GL_UNSIGNED_SHORT_5_5_5_1;
+    default: return 0;
+    }
+}
+static GLenum packed_type_format(GLenum type) {
+    return type == GL_UNSIGNED_SHORT_5_6_5 ? GL_RGB : GL_RGBA;
+}
+/* RGBA8 pixels to the GL bit layout of a 16-bit type, rounding each channel
+ * to the nearest level (exactly inverting the expansion used on upload). */
+static uint8_t *pack_rgba8888(const uint8_t *src, GLsizei width, GLsizei height, GLenum type) {
+    size_t bytes = 0;
+    if (!src || !rgba8888_byte_count(width, height, &bytes)) return NULL;
+    const size_t count = bytes / 4u;
+    uint16_t *dst = malloc(count * 2u);
+    if (!dst) return NULL;
+#define PACK_LEVEL(c, max) ((((unsigned)(c)) * (max) + 127u) / 255u)
+    for (size_t i = 0; i < count; ++i, src += 4) {
+        if (type == GL_UNSIGNED_SHORT_4_4_4_4)
+            dst[i] = (uint16_t)(PACK_LEVEL(src[0], 15u) << 12 | PACK_LEVEL(src[1], 15u) << 8 |
+                                PACK_LEVEL(src[2], 15u) << 4 | PACK_LEVEL(src[3], 15u));
+        else if (type == GL_UNSIGNED_SHORT_5_6_5)
+            dst[i] = (uint16_t)(PACK_LEVEL(src[0], 31u) << 11 | PACK_LEVEL(src[1], 63u) << 5 |
+                                PACK_LEVEL(src[2], 31u));
+        else
+            dst[i] = (uint16_t)(PACK_LEVEL(src[0], 31u) << 11 | PACK_LEVEL(src[1], 31u) << 6 |
+                                PACK_LEVEL(src[2], 31u) << 1 | PACK_LEVEL(src[3], 1u));
+    }
+#undef PACK_LEVEL
+    return (uint8_t *)dst;
+}
 static void texture_marks_reset(GLuint id) {
     texture_marks_remove(s_dsamp, DSAMP_SLOTS, id);
     texture_marks_remove(s_alpha8, DSAMP_SLOTS, id);
@@ -3276,6 +3338,25 @@ static void glTexImage2D_pvz2_impl(GLenum target, GLint level, GLint internalfor
 
     if ((format == GL_RGBA && type == GL_UNSIGNED_SHORT_4_4_4_4) ||
         (format == GL_RGB && type == GL_UNSIGNED_SHORT_5_6_5)) {
+        /* Native 16-bit storage (see packed_storage_type). Mip levels follow
+         * the base level's storage; large art short of memory takes the RGBA8
+         * route below, which halves it. */
+        const int large = level == 0 ? texture_large_decision(width, height, 2u) : -1;
+        if (pixels && target == GL_TEXTURE_2D && !packed_expand_enabled() &&
+            (level == 0 ? large <= 0 : packed_storage_type(target) == type)) {
+            (void)drain_gl_errors_limited();
+            glTexImage2D(target, level, (GLint)format, width, height, border, format, type, pixels);
+            GLenum pe = glGetError();
+            texture_error(pe, width, height);
+            if (pe == GL_NO_ERROR) {
+                if (large == 0) ++pvz2_large_full;
+                ++pvz2_tex16_native;
+                force_complete_filter(target);
+                return;
+            }
+            if (level > 0) return;
+            /* The RGBA8 route retries at half size or leaves a placeholder. */
+        }
         uint8_t *conv = pixels ? (format == GL_RGBA
             ? convert_rgba4444_to_rgba8888((const uint16_t *)pixels, width, height)
             : convert_rgb565_to_rgba8888((const uint16_t *)pixels, width, height)) : NULL;
@@ -3641,8 +3722,11 @@ void glTexSubImage2D_soloader(GLenum target, GLint level, GLint xoffset,
     GLenum upload_type = type;
     const void *upload_pixels = pixels;
     uint8_t *converted = NULL;
+    const GLenum stored16 = packed_storage_type(target);
 
-    if (format == GL_BGRA_EXT && type == GL_UNSIGNED_BYTE) {
+    if (stored16 && type == stored16 && format == packed_type_format(stored16)) {
+        /* Same layout as the native 16-bit storage: vitaGL copies the rows. */
+    } else if (format == GL_BGRA_EXT && type == GL_UNSIGNED_BYTE) {
         upload_format = GL_RGBA;
         converted = convert_bgra_to_rgba((const uint8_t *)pixels, width, height);
         if (converted) {
@@ -3694,6 +3778,23 @@ void glTexSubImage2D_soloader(GLenum target, GLint level, GLint xoffset,
             free(converted);   /* in case a prior branch set it (won't for A8) */
             converted = ax;
         }
+    }
+
+    /* Any other fill of native 16-bit storage must arrive in its layout. */
+    if (stored16 && (upload_type != stored16 || upload_format != packed_type_format(stored16))) {
+        uint8_t *packed = upload_format == GL_RGBA && upload_type == GL_UNSIGNED_BYTE
+            ? pack_rgba8888((const uint8_t *)upload_pixels, width, height, stored16) : NULL;
+        if (!packed) {
+            texture_error(upload_pixels && upload_format == GL_RGBA && upload_type == GL_UNSIGNED_BYTE
+                          ? GL_OUT_OF_MEMORY : GL_INVALID_OPERATION, width, height);
+            free(converted);
+            return;
+        }
+        free(converted);
+        converted = packed;
+        upload_pixels = packed;
+        upload_format = packed_type_format(stored16);
+        upload_type = stored16;
     }
 
     /* If glTexImage2D halved this texture's storage, downsample the sub-image
