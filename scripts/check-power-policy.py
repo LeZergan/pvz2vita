@@ -7,7 +7,6 @@ work = Path(tempfile.mkdtemp(prefix='power-policy-', dir=root/'out'))
 #include <assert.h>
 #include <stdio.h>
 #include "utils/power_policy.h"
-#include "utils/frame_pacer.h"
 #define pvz2_power_step(p,n,w,f) pvz2_power_step_budget(p,n,w,f,16667)
 int main(void) {
     Pvz2PowerPolicy p = {.mhz=444, .next_reduce=10000000};

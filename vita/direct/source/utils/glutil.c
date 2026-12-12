@@ -12,7 +12,7 @@
 #include "utils/texture_marks.h"
 #include "utils/telemetry.h"
 #include "utils/pixel_workers.h"
-#include "utils/frame_pacer.h"
+#include "utils/vblank_pacer.h"
 #include "utils/controller.h"
 #include "utils/fps_preference.h"
 #include "utils/sprite_uniforms.h"
@@ -44,6 +44,7 @@
 #include <string.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/display.h>
 #include <psp2/io/stat.h>
 static int pvz2_profile_sample;
 static unsigned pvz2_profile_draw_us, pvz2_profile_upload_us, pvz2_profile_uploads;
@@ -1456,7 +1457,10 @@ void gl_init() {
     vglSetupGarbageCollector(160, 0x00070000);
     telemetry_log("CPU", "vitaGL garbage collector shares cores0-2 priority160");
     pvz2_initialize_vitagl(ram_reserve_mb);
-    vglWaitVblankStart(GL_TRUE);
+    /* Hold every presented frame for two vblanks (vitaGL's EGL swap interval;
+     * the game's own eglSwapInterval calls are ignored). */
+    extern uint32_t vsync_interval;            /* vitaGL global (vgl.c) */
+    vsync_interval = PVZ2_VBLANKS_PER_FRAME;
 
     /* Initialize the compiler with the system allocator, then expose the
      * successful initialization to vitaGL so it does not initialize twice. */
@@ -1508,7 +1512,7 @@ void gl_init() {
         }
     }
 
-    telemetry_log("PACING", "fixed 30 FPS; bounded sleep, no spin");
+    telemetry_log("PACING", "fixed 30 FPS; vblank-locked, swap interval %u", PVZ2_VBLANKS_PER_FRAME);
 
 }
 
@@ -1537,13 +1541,11 @@ void gl_swap() {
                           GL_COLOR_BUFFER_BIT, GL_LINEAR);
     }
     controller_draw_cursor();
-    /* Explicit frame caps and the no-vsync fallback use absolute deadlines.
-     * Normal 60Hz presentation remains vblank-paced. Carry fractional time
-     * and scheduler oversleep; reset the schedule after a long frame. */
-    if (PVZ2_TARGET_FPS) {
-        static Pvz2FramePacer pacer;
-        unsigned delay = pvz2_frame_delay(&pacer, sceKernelGetSystemTimeWide());
-        if (delay) sceKernelDelayThread(delay);
+    /* Release the frame on its vblank (see vblank_pacer.h). */
+    {
+        static Pvz2VblankPacer pacer;
+        unsigned wait = pvz2_vblank_wait(&pacer, (uint32_t)sceDisplayGetVcount());
+        if (wait) sceDisplayWaitVblankStartMulti(wait);
     }
     /* Present without synchronous framebuffer readback diagnostics. */
     launch_state_mark_gl_phase(1);   /* in vglSwapBuffers (present) */
