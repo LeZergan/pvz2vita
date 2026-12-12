@@ -517,16 +517,16 @@ int main(void) {
         telemetry_log("SAVE", "%d interrupted save write(s) rolled back to the last complete save",
                       saves_restored);
 #if PVZ2_INPUT_REPLAY
-    telemetry_log("BUILD", "452-v1.1-rc29-INPUT-REPLAY " __DATE__ " " __TIME__);
+    telemetry_log("BUILD", "452-v1.1-rc30-INPUT-REPLAY " __DATE__ " " __TIME__);
     telemetry_log("DIAGNOSTIC", "bounded native input replay; cloned profiles only; NOT a release build");
 #elif PVZ2_STRESS_READ_KIB > 0 || PVZ2_STRESS_READ_LATENCY_US > 0
-    telemetry_log("BUILD", "452-v1.1-rc29-IO-STRESS " __DATE__ " " __TIME__);
+    telemetry_log("BUILD", "452-v1.1-rc30-IO-STRESS " __DATE__ " " __TIME__);
     telemetry_log("DIAGNOSTIC", "artificial per-read delay: %u KiB/s plus %u us; NOT a release build",
                   PVZ2_STRESS_READ_KIB, PVZ2_STRESS_READ_LATENCY_US);
 #elif PVZ2_SKIP_BOOT_CHECKS
-    telemetry_log("BUILD", "452-v1.1-rc29-NO-BOOT-CHECKS " __DATE__ " " __TIME__);
+    telemetry_log("BUILD", "452-v1.1-rc30-NO-BOOT-CHECKS " __DATE__ " " __TIME__);
 #else
-    telemetry_log("BUILD", "452-v1.1-rc29 " __DATE__ " " __TIME__);
+    telemetry_log("BUILD", "452-v1.1-rc30 " __DATE__ " " __TIME__);
 #endif
     int32_t epoch_probe = 6;
     bionic_tm local_epoch;

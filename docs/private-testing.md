@@ -1,33 +1,31 @@
-# RC29 Vita check
+# RC30 Vita check
 
-Install RC29 over the previous loader and keep the game files. Back up
-`ux0:data/pvz2/userdata/` first. RC29 works on Vita; this route
-helps report specific settings, saves, mod or gameplay problems consistently.
+RC30 has not run on a Vita or Vita3K yet. It changes saving, frame pacing,
+texture formats and shader compilation, so this first device pass matters.
+Back up `ux0:data/pvz2/userdata/`, install RC30 over RC29, keep the game files,
+and create `ux0:data/pvz2/logging/` for the first runs.
 
-1. Open startup settings with **Down + Cross (X) + L + R**, then release all
-   buttons. Confirm steady display, override Off and English on a fresh or
-   migrated RC26/RC27 configuration. Test with headphones and after a system dialog.
-2. Cancel a small currency edit; confirm no change. Apply a small edit to the
-   intended player with Done, relaunch and check the value in-game. Complete a
-   level and relaunch again to confirm normal saving.
-3. If using mods, confirm the intended OBB filename shown in settings. Mods
-   translating English assets should use override Off. Close the game before
-   replacing an archive, and preserve the save backup.
-4. Play several levels, revisit Zen Garden and include a busy wave. Check pause,
-   suspend/resume, audio, pointer/touch, seed-tray controls and keyboard input.
-5. For a problem report, manually create `ux0:data/pvz2/logging/`, relaunch and
-   reproduce. Close the game and preserve `userdata/loader.log` before another
-   launch. Include applicable `stall.log`, `runtime.log`, `jni.log`, previous
-   copies and the matching Vita core dump. Remove the logging directory to
-   disable diagnostics again.
+1. Launch. Confirm `loader.log` shows `452-v1.1-rc30`. Text, shadows, glows
+   and other soft edges must look as in RC29. If edges turn into boxes or go
+   missing, create `userdata/alpha_rgba.txt`, relaunch and report both results.
+2. Play a level, close the game and relaunch. The second launch should log
+   `[SHADERS] ... disk_hit=` above zero and reach the map at least as fast.
+   Deleting `userdata/shader_cache/` must be harmless.
+3. Complete a level, close from the PS button menu and relaunch: progress must
+   remain. A `[SAVE]` line reporting a failed write or rollback is a bug report.
+4. Play a busy wave and Zen Garden. Compare smoothness with RC29 on the same
+   save. Frame reports' `[GPU]` line shows `vtx_over` (should stay 0) and
+   `big_rgba_half` (art halved for lack of memory; should usually be 0).
+5. Check pause, suspend/resume, audio, pointer/touch, seed-tray controls,
+   the boot settings and keyboard input as in RC29.
 
-Identify the build as `452-v1.1-rc29`, and include world/level, mod name, language
-settings, reproduction steps and Vita/plugin setup. Compare performance on the
-same scene and save; the 30 FPS target is not a minimum for crowded waves.
-Do not attach proprietary game data or private saves to public issues.
+For problems include `loader.log` (and `.previous`), `stall.log`, `runtime.log`,
+`jni.log` and the matching Vita core dump, plus world/level, mod and steps.
+Fallback switches are listed in `INSTALL.txt`. Do not attach proprietary game
+data or private saves to public issues.
 
-See [setup](../README.md#setup), [settings](settings.md),
-[RC29 audit](rc29-release-audit.md) and [update scenarios](rc29-update-scenarios.md).
+See [setup](../README.md#setup), [settings](settings.md) and
+[RC30 notes](release-notes-v1.1-rc30.md).
 
 ## Historical RC4 device check
 

@@ -1,6 +1,6 @@
 # Boot settings, languages and save editing
 
-Available in RC29 (`452-v1.1-rc29`). Settings run before game startup.
+Available since RC29; current build `452-v1.1-rc30`. Settings run before game startup.
 **Done applies pending changes and exits the app. Relaunch to play.**
 
 ## Opening settings

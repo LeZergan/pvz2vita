@@ -1,0 +1,23 @@
+# Plants vs. Zombies 2 - PS Vita v1.1 RC30 (`452-v1.1-rc30`)
+
+Untested on hardware. Every change below is compiled and host/ARM-checked
+only; no loading, memory or FPS result has been measured on a Vita.
+
+- **Saves:** each save write keeps the previous file until the new one is
+  complete and synced. An interrupted write is rolled back at the next boot, and
+  a failed write is reported to the game instead of a false success.
+- **Frame pacing:** each frame is released on a display vblank, every second
+  one, instead of drifting against a 33.3 ms timer.
+- **Textures:** ETC1 art is sampled natively by the GPU and alpha masks stay 8-bit,
+  both at full resolution, instead of being expanded to RGBA. Large RGBA art is
+  halved only when graphics memory would otherwise run out (previously always).
+- **Shaders:** compiled shader pairs are stored in `userdata/shader_cache/` and
+  reused on later launches, avoiding repeat compiles.
+- **Memory:** the per-frame vertex pool drops from 32 MiB to 12 MiB; frame reports
+  log its peak use and any overflows.
+- **Stability:** fixes from the jessperler88 fork, offline mode covering every
+  socket import, and NULL-path guards found by static analysis.
+- **Build:** builds against the current softfp VitaSDK; CI now produces a VPK.
+
+Fallback switches for each new behaviour are listed in `INSTALL.txt`.
+Suspend/resume handling is unchanged from RC29.
