@@ -144,16 +144,6 @@ int ret1(void);
 int retminus1(void);
 
 /**
- * Replace all occurrences of a substring in a string.
- *
- * @param[out] str         Target string. Will be extended using `realloc()` if
- *                         the resulting string is longer than the initial one.
- * @param[in]  needle      Substring to look for.
- * @param[in]  replacement Replacement.
- */
-void str_replace(char ** str, const char * needle, const char * replacement);
-
-/**
  * Remove all occurrences of a substring from a string.
  *
  * @param[out] str    Target string.

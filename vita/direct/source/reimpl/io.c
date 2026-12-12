@@ -709,6 +709,7 @@ static void ensure_parent_dirs_for_path(const char *path, mode_t mode) {
 static int missing_parent(void) { return errno == ENOENT; }
 
 FILE * fopen_soloader(const char * filename, const char * mode) {
+    if (!filename || !mode) { errno = EFAULT; return NULL; }
     filename = remap_android_path(filename);
 
     const char *virtual_file = ensure_android_virtual_file(filename);
@@ -762,6 +763,8 @@ FILE *fdopen_soloader(int fd, const char *mode) {
 }
 
 int open_soloader(const char * path, int oflag, ...) {
+    /* Bionic reports a NULL path as EFAULT instead of faulting. */
+    if (!path) { errno = EFAULT; return -1; }
     path = remap_android_path(path);
 
     const char *virtual_file = ensure_android_virtual_file(path);
@@ -813,6 +816,7 @@ int open_soloader(const char * path, int oflag, ...) {
  * back-to-character-select loop). These wrappers remap the path exactly like
  * open_soloader; mkdir also creates missing parent dirs (Vita won't auto-create). */
 int mkdir_soloader(const char *path, mode_t mode) {
+    if (!path) { errno = EFAULT; return -1; }
     const char *rp = remap_android_path(path);
     char tmp[1024];
     snprintf(tmp, sizeof(tmp), "%s", rp);
@@ -877,6 +881,7 @@ int rename_soloader(const char *oldp, const char *newp) {
 }
 
 int unlink_soloader(const char *path) {
+    if (!path) { errno = EFAULT; return -1; }
     const char *rp = remap_android_path(path);
     int r = unlink(rp);
     if (r != 0) {
@@ -886,6 +891,7 @@ int unlink_soloader(const char *path) {
 }
 
 int remove_soloader(const char *path) {
+    if (!path) { errno = EFAULT; return -1; }
     const char *rp = remap_android_path(path);
     int r = remove(rp);
     if (r != 0) {
@@ -899,6 +905,7 @@ int rmdir_soloader(const char *path) {
 }
 
 int access_soloader(const char *path, int amode) {
+    if (!path) { errno = EFAULT; return -1; }
     if (is_opensl_library_path(path)) {
         static unsigned s_logged = 0;
         if (s_logged++ < 4U) {
@@ -1080,6 +1087,7 @@ int fstat_soloader(int fd, stat64_bionic * buf) {
 }
 
 int stat_soloader(const char * path, stat64_bionic * buf) {
+    if (!path || !buf) { errno = EFAULT; return -1; }
     if (is_opensl_library_path(path)) {
         static unsigned s_logged = 0;
         if (s_logged++ < 4U) {

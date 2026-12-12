@@ -153,7 +153,7 @@ static void text_dispatch_trace(void *manager, int action, const void *text) {
     uintptr_t base = so_mod_pvz2.text_base;
     int edit = handler == base + 0xb1f7a8;
     unsigned before = edit ? text452_length((char *)focused + 0x88) : 0;
-    unsigned submitted = text452_length(text);
+    unsigned submitted = text ? text452_length(text) : 0;
     int replaced = 0;
     if (edit && action == 0 && pvz2_keyboard_commit_pending()) {
         replaced = text452_select_all(focused);
@@ -168,7 +168,7 @@ static void text_dispatch_trace(void *manager, int action, const void *text) {
                       pvz2_keyboard_is_showing());
     }
     text_dispatch_original(manager, action, text);
-    if (report && edit && *(void **)((char *)manager + 0x7c) == focused)
+    if (report && edit && text && *(void **)((char *)manager + 0x7c) == focused)
         telemetry_log("INPUT", "native_chars=%u replace=%d field_chars_before=%u after=%u matches_submitted=%d",
                       submitted, replaced, before, text452_length((char *)focused + 0x88),
                       text452_equal((char *)focused + 0x88, text));
@@ -348,6 +348,11 @@ static void run_lifecycle(void) {
     typedef void (*ObjectCall)(void *);
     void *driver_obj = (void *)*(uintptr_t *)(so_mod_pvz2.text_base + OFF_APP_DRIVER);
     void *surface_obj = driver_obj ? (void *)*(uintptr_t *)((uintptr_t)driver_obj + 0x44) : NULL;
+    if (!driver_obj || !surface_obj) {
+        telemetry_log("FATAL", "app driver=0x%x surface=0x%x after launch",
+                      (unsigned)(uintptr_t)driver_obj, (unsigned)(uintptr_t)surface_obj);
+        fatal_error("The game could not create its display.\nReinstall this VPK and the matching game files.\n\nKeep ux0:data/pvz2/userdata/loader.log for support.");
+    }
     telemetry_log("LIFECYCLE", "-> Native_onSurfaceCreated prep surface=0x%x vtable=0x%x",
                   (unsigned)(uintptr_t)surface_obj,
                   surface_obj ? (unsigned)*(uintptr_t *)surface_obj : 0);

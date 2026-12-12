@@ -352,65 +352,6 @@ int retminus1(void) {
     return -1;
 }
 
-void str_replace(char ** str, const char * needle, const char * replacement) {
-    if (!str)
-        return;
-
-    if (!*str)
-        return;
-
-    size_t needle_len = strlen(needle);
-    size_t repl_len = strlen(replacement);
-    size_t target_len = strlen(*str);
-
-    if (needle_len == 0 || target_len == 0) {
-        return;
-    }
-
-    unsigned int count = 0;
-    const char *pp = strstr(*str, needle);
-    while (pp != NULL) {
-        count++;
-        pp = strstr(pp + needle_len, needle);
-    }
-
-    if (count == 0) {
-        return;
-    }
-
-    size_t final_len = target_len + (repl_len * count) - (needle_len * count);
-
-    char * buffer = malloc(final_len + 1);
-    char * insert_point = &buffer[0];
-    const char *tmp = *str;
-
-    while (1) {
-        const char *p = strstr(tmp, needle);
-
-        if (p == NULL) {
-            strcpy(insert_point, tmp);
-            break;
-        }
-
-        memcpy(insert_point, tmp, p - tmp);
-        insert_point += p - tmp;
-
-        memcpy(insert_point, replacement, repl_len);
-        insert_point += repl_len;
-
-        tmp = p + needle_len;
-    }
-
-    if (final_len > target_len) {
-        *str = realloc(*str, final_len + 1);
-    }
-
-    strcpy(*str, buffer);
-    free(buffer);
-
-    (*str)[final_len] = '\0';
-}
-
 void str_remove(char * str, const char * needle) {
     char *p, *q, *r;
 
