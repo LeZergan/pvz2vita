@@ -94,7 +94,6 @@ endif()
 add_executable(${CMAKE_PROJECT_NAME}
                source/main_452.c
                source/utils/controller.c
-               source/utils/graphics_alloc.c
                source/utils/heap_fallback.c
                source/utils/input_replay.c
                source/dynlib.c
@@ -135,7 +134,6 @@ add_executable(${CMAKE_PROJECT_NAME}
                source/utils/telemetry.c
                source/utils/stall_watch.c
                source/utils/native_waits.c
-               source/utils/graphics_gc.c
                source/utils/utils.c
                lib/falso_jni/FalsoJNI.c
                lib/falso_jni/FalsoJNI_ImplBridge.c
@@ -162,12 +160,11 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
                         ${CMAKE_SOURCE_DIR}/lib/pvr/stubs_gen)
 
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -Wl,--wrap=pthread_cond_destroy)
-target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -Wl,--wrap=gpu_alloc_mapped_aligned)
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
     -Wl,--wrap=pthread_cond_wait -Wl,--wrap=pthread_cond_timedwait
     -Wl,--wrap=pthread_cond_signal -Wl,--wrap=pthread_cond_broadcast)
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
-    -Wl,--wrap=sceKernelWaitSema -Wl,--wrap=sceKernelSignalSema -Wl,--wrap=sceKernelDelayThread -Wl,--wrap=sceKernelLockMutex
+    -Wl,--wrap=sceKernelWaitSema -Wl,--wrap=sceKernelLockMutex
     -Wl,--wrap=sceGxmFinish -Wl,--wrap=sceIoRead -Wl,--wrap=sceIoPread)
 
 target_link_libraries(${CMAKE_PROJECT_NAME}

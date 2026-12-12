@@ -451,7 +451,7 @@ static void run_frame_loop(void) {
                 sampled_draw, upload, uploads,
                 (unsigned)(vglMemFree(VGL_MEM_VRAM) / 1024),
                 (unsigned)(vglMemFree(VGL_MEM_RAM) / 1024),
-                (unsigned)(vglMemFree(VGL_MEM_SLOW) / 1024), audio, shaders, threads, touch_stats, pixels, assets,
+                (unsigned)(vglMemFree(VGL_MEM_PHYCONT) / 1024), audio, shaders, threads, touch_stats, pixels, assets,
                 arm_mhz, power_enabled, clock_changes);
             pump_us = draw_us = present_us = 0;
             peak_us = slow_frames = 0;

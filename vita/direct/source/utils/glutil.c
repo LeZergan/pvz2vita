@@ -1627,7 +1627,7 @@ void gl_swap() {
                s_swap_counter,
                (unsigned)(vglMemFree(VGL_MEM_VRAM) / 1024u),
                (unsigned)(vglMemFree(VGL_MEM_RAM) / 1024u),
-               (unsigned)(vglMemFree(VGL_MEM_SLOW) / 1024u));
+               (unsigned)(vglMemFree(VGL_MEM_PHYCONT) / 1024u));
     }
 }
 #endif /* !USE_PVR_PSP2 */

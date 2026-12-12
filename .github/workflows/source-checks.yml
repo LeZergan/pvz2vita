@@ -1,7 +1,7 @@
 name: Source checks
 on:
   push:
-    branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,6 @@ jobs:
       - run: python scripts/check-heap-fallback.py
       - run: python scripts/check-pixel-workers.py
       - run: python scripts/check-etc1-block.py
-      - run: python scripts/check-graphics-gc.py
       - run: python scripts/check-power-policy.py
       - run: python scripts/check-controller.py
       - run: python scripts/check-fps-preference.py
@@ -50,3 +49,19 @@ jobs:
       - run: python scripts/check-thread-bridge.py
       - run: python scripts/check-thread-attributes.py
       - run: python scripts/check-import-resolver.py
+  vpk:
+    runs-on: ubuntu-latest
+    container:
+      image: vitasdk/vitasdk-softfp:nightly-20261207@sha256:9cddd526aeee00ba094110b34f8305bd24ee22acecd988259f05aa40d334f270
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          if ! command -v python3 >/dev/null || ! command -v ninja >/dev/null || ! python3 -c 'import PIL' 2>/dev/null; then
+            (apt-get update && apt-get install -y --no-install-recommends python3 python3-pil ninja-build cmake) ||
+            (apk add --no-cache python3 py3-pillow samurai cmake)
+          fi
+      - run: VITASDK=/usr/local/vitasdk scripts/build-vita.sh Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pvz2-vita-vpk
+          path: out/pvz2-vita-latest.vpk
