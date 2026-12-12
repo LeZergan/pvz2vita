@@ -13,6 +13,7 @@
 #include "utils/telemetry.h"
 #include "utils/pixel_workers.h"
 #include "utils/vblank_pacer.h"
+#include "utils/etc1_native.h"
 #include "utils/controller.h"
 #include "utils/fps_preference.h"
 #include "utils/sprite_uniforms.h"
@@ -2548,11 +2549,12 @@ static inline void force_complete_filter(GLenum target) {
     (void)drain_gl_errors_limited();
 }
 
-/* ETC1 (GL_ETC1_RGB8_OES, 0x8D64) -> RGBA8888 software decoder. Vita3K's texture path
- * divide-by-zeros on ETC1 (SCE_GXM base format 0x84000000 -> translate_swizzle "Unknown
- * format"); the prebuilt vitaGL builds some ETC1 textures with an inconsistent control word,
- * garbage/black on real Vita too. Decode ETC1 -> RGBA8 in the loader so a clean, universally-
- * sampleable RGBA8 texture is uploaded (no ETC1 in the pipeline). Gate: no_etc1_decode.txt */
+/* ETC1 (GL_ETC1_RGB8_OES) is sampled natively by the GPU: the linked vitaGL
+ * uploads it as SCE_GXM_TEXTURE_FORMAT_ETC1_1BGR at 4 bits per texel and full
+ * resolution, and etc1_sub_image_native() covers the sub-image updates vitaGL
+ * lacks. Emulators without GXM ETC1 (vitaGL's own Vita3K build disables it)
+ * can opt into this RGBA8 software decoder with userdata/etc1_decode.txt; it
+ * costs 8x the memory and halves atlases of 1024 texels and more. */
 /* Reused output storage: fused ETC1 reduction never materializes a full atlas. */
 static uint8_t *g_etc1_scratch = NULL;
 static size_t   g_etc1_scratch_sz = 0;
@@ -2579,7 +2581,7 @@ static uint8_t *etc1_decode_rgba8(const uint8_t *src, int w, int h) {
 }
 static int etc1_decode_enabled(void) {
     static int e = -1;
-    if (e < 0) { e = 1; FILE *f = fopen(DATA_PATH "no_etc1_decode.txt", "r"); if (f) { fclose(f); e = 0; } }
+    if (e < 0) { e = 0; FILE *f = fopen(DATA_PATH "etc1_decode.txt", "r"); if (f) { fclose(f); e = 1; } }
     return e;
 }
 
@@ -2610,6 +2612,29 @@ static void glTexImage2D_pvz2_impl(GLenum target, GLint level, GLint internalfor
 static int etc1_payload_valid(int width, int height, int bytes) {
     if (width <= 0 || height <= 0 || width > 4096 || height > 4096 || bytes <= 0) return 0;
     return (uint64_t)((width + 3) / 4) * ((height + 3) / 4) * 8 == (uint64_t)bytes;
+}
+
+/* vitaGL has no glCompressedTexSubImage2D. Write the blocks straight into
+ * the bound native ETC1 texture, in the layout vitaGL's upload uses. */
+static GLenum etc1_sub_image_native(GLenum target, GLint xoffset, GLint yoffset,
+                                    GLsizei width, GLsizei height, GLsizei bytes, const void *data) {
+    if (target != GL_TEXTURE_2D) return GL_INVALID_ENUM;
+    if (!data || !etc1_payload_valid(width, height, bytes) ||
+        xoffset < 0 || yoffset < 0 || (xoffset & 3) || (yoffset & 3)) return GL_INVALID_VALUE;
+    SceGxmTexture *gxm = vglGetGxmTexture(target);
+    if (!gxm || sceGxmTextureGetType(gxm) != SCE_GXM_TEXTURE_SWIZZLED ||
+        ((uint32_t)sceGxmTextureGetFormat(gxm) & 0xFF000000u) != (uint32_t)SCE_GXM_TEXTURE_BASE_FORMAT_ETC1)
+        return GL_INVALID_OPERATION;
+    const uint32_t tex_w = sceGxmTextureGetWidth(gxm), tex_h = sceGxmTextureGetHeight(gxm);
+    const uint32_t right = (uint32_t)xoffset + (uint32_t)width, bottom = (uint32_t)yoffset + (uint32_t)height;
+    /* Partial blocks only at the texture's own right/bottom edge. */
+    if (right > tex_w || bottom > tex_h ||
+        ((width & 3) && right != tex_w) || ((height & 3) && bottom != tex_h)) return GL_INVALID_VALUE;
+    uint8_t *storage = (uint8_t *)sceGxmTextureGetData(gxm);
+    if (!storage) return GL_INVALID_OPERATION;
+    pvz2_etc1_write_blocks(storage, tex_w, tex_h, (uint32_t)xoffset / 4u, (uint32_t)yoffset / 4u,
+                           ((uint32_t)width + 3u) / 4u, ((uint32_t)height + 3u) / 4u, (const uint8_t *)data);
+    return GL_NO_ERROR;
 }
 
 /* Uploads are cold paths. Loader-owned drawing can bypass our wrappers. */
@@ -2684,6 +2709,12 @@ void glCompressedTexImage2D_soloader(GLenum target, GLint level, GLenum internal
         return; /* rgba belongs to the reusable decoder scratch block. */
     }
 
+    /* vitaGL swizzles the full block grid from the payload: never let a
+     * short one be read past its end. */
+    if (internalformat == GL_ETC1_RGB8_OES && data && !etc1_payload_valid(width, height, imageSize)) {
+        texture_error(GL_INVALID_VALUE, width, height);
+        return;
+    }
     if (level == 0 && target == GL_TEXTURE_2D) texture_marks_reset(s_texlru_bound);
     uint8_t *zero_compressed = NULL;
     const void *upload_data = data;
@@ -2788,6 +2819,13 @@ void glCompressedTexSubImage2D_soloader(GLenum target, GLint level, GLint xoffse
             force_complete_filter(target);
         } else glTexSubImage2D_soloader(target, level, xoffset, yoffset, width, height,
                                       GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        return;
+    }
+    if (format == GL_ETC1_RGB8_OES) {
+        texture_sync_upload_binding(target);
+        if (texfail_is(s_texlru_bound)) return;
+        GLenum error = etc1_sub_image_native(target, xoffset, yoffset, width, height, imageSize, data);
+        texture_error(error, width, height);
         return;
     }
     if (xoffset == 0 && yoffset == 0) {

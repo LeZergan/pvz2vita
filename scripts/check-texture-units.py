@@ -11,7 +11,7 @@ work=Path(tempfile.mkdtemp(prefix='texture-units-',dir=root/'out'))
 parser=argparse.ArgumentParser();parser.add_argument('--source',type=Path,default=src/'utils/glutil.c');parser.add_argument('--case',default='all');args=parser.parse_args()
 source=args.source.read_text(encoding='utf-8')
 def function(name):
-    m=re.search(r'(?m)^(?:static )?(?:void|int|uint8_t\s*\*)\s*'+name+r'\([^;]*?\)\s*\{',source)
+    m=re.search(r'(?m)^(?:static )?(?:void|int|GLenum|uint8_t\s*\*)\s*'+name+r'\([^;]*?\)\s*\{',source)
     assert m,name
     start=m.start(); brace=m.end()-1; depth=1; end=brace+1
     while depth:
@@ -38,7 +38,21 @@ enum { GL_TEXTURE0=0x84c0, GL_TEXTURE_2D=0xde1, GL_ALPHA=0x1906, GL_RGBA=0x1908,
        GL_RGB=0x1907, GL_UNSIGNED_BYTE=0x1401, GL_UNSIGNED_SHORT_4_4_4_4=0x8033,
        GL_UNSIGNED_SHORT_5_6_5=0x8363, GL_BGRA_EXT=0x80e1, GL_ACTIVE_TEXTURE=1,
        GL_TEXTURE_BINDING_2D=2, GL_NO_ERROR=0, GL_OUT_OF_MEMORY=0x505,
-       VGL_MEM_VRAM=0, VGL_MEM_RAM=1, GL_INVALID_VALUE=0x501, GL_ETC1_RGB8_OES=0x8d64 };
+       VGL_MEM_VRAM=0, VGL_MEM_RAM=1, GL_INVALID_VALUE=0x501, GL_ETC1_RGB8_OES=0x8d64,
+       GL_INVALID_ENUM=0x500, GL_INVALID_OPERATION=0x502 };
+/* Mocked GXM texture behind vitaGL's binding, for native ETC1 updates. */
+typedef struct { int type; unsigned format, width, height; void *data; } SceGxmTexture;
+enum { SCE_GXM_TEXTURE_SWIZZLED=0, SCE_GXM_TEXTURE_LINEAR=0x60000000 };
+#define SCE_GXM_TEXTURE_BASE_FORMAT_ETC1 0x84000000u
+static SceGxmTexture mock_gxm; static int etc1_software=1;
+static SceGxmTexture *vglGetGxmTexture(GLenum t) { return &mock_gxm; }
+static int sceGxmTextureGetType(const SceGxmTexture *t) { return t->type; }
+static unsigned sceGxmTextureGetFormat(const SceGxmTexture *t) { return t->format; }
+static unsigned sceGxmTextureGetWidth(const SceGxmTexture *t) { return t->width; }
+static unsigned sceGxmTextureGetHeight(const SceGxmTexture *t) { return t->height; }
+static void *sceGxmTextureGetData(const SceGxmTexture *t) { return t->data; }
+#include "utils/etc1_native.h"
+
 #define MCSM_FAST_FINAL_RUNTIME 1
 #define DATA_PATH "no-test-settings/"
 #define GL_DIAG_TEX_UNIT_CAP 16
@@ -103,9 +117,15 @@ static void gl_tex_mark_pot(GLuint id,int w,int h) {}
 static void mcsm_scene_load_tick(void) {}
 static void texlru_before_upload(int id,int size) {}
 static void texlru_after_upload(int id,int size,GLenum err) {}
-static void glCompressedTexImage2D(GLenum t,int l,GLenum f,int w,int h,int b,int n,const void *p) { assert(0); }
+static unsigned compressed_calls; static int compressed_w,compressed_h;
+static void glCompressedTexImage2D(GLenum t,int l,GLenum f,int w,int h,int b,int n,const void *p) {
+    assert(!etc1_software && f==GL_ETC1_RGB8_OES && p); ++compressed_calls; compressed_w=w; compressed_h=h;
+}
 '''
+c=re.sub(r'static int etc1_decode_enabled\(void\) \{.*?\n\}', 'static int etc1_decode_enabled(void) { return etc1_software; }', c, count=1, flags=re.S)
+assert 'return etc1_software;' in c
 if 'static int etc1_payload_valid(' in source:c+=function('etc1_payload_valid')
+c+=function('etc1_sub_image_native')
 c+=function('glCompressedTexImage2D_soloader')+function('glCompressedTexSubImage2D_soloader')
 c+=r'''
 int main(int argc,char **argv) {
@@ -143,6 +163,42 @@ int main(int argc,char **argv) {
         assert(last_w==1024 && g_etc1_scratch_sz==4u*1024*1024);
         free(blocks);errors=0;
         puts("PASS: ETC1 pixels; 4MiB CPU/GPU atlas storage, NULL allocation/full fill, origin/offset updates, payload bounds and recovery");
+    }
+    if(!strcmp(scenario,"all") || !strcmp(scenario,"etc1-native")) {
+        etc1_software=0;
+        unsigned char *blocks=calloc(1,2048*2048/2);assert(blocks);
+        for(unsigned i=0;i<64;i++) blocks[i]=(unsigned char)(i*7+1);
+        glBindTexture_soloader(GL_TEXTURE_2D,24);
+        unsigned before=calls, images=image_calls;
+        glCompressedTexImage2D_soloader(GL_TEXTURE_2D,0,GL_ETC1_RGB8_OES,2048,2048,0,2048*2048/2,blocks);
+        assert(compressed_calls==1 && compressed_w==2048 && compressed_h==2048);   /* full resolution */
+        assert(!dsamp_is(24) && calls==before && image_calls==images && !errors);  /* no RGBA decode */
+        glCompressedTexImage2D_soloader(GL_TEXTURE_2D,0,GL_ETC1_RGB8_OES,64,64,0,100,blocks);
+        assert(compressed_calls==1 && errors==1);     /* short payload never reaches vitaGL */
+        errors=0;
+        uint8_t storage[4*2*8]; memset(storage,0xee,sizeof(storage));
+        mock_gxm=(SceGxmTexture){SCE_GXM_TEXTURE_SWIZZLED,SCE_GXM_TEXTURE_BASE_FORMAT_ETC1,16,8,storage};
+        glCompressedTexSubImage2D_soloader(GL_TEXTURE_2D,0,8,4,8,4,GL_ETC1_RGB8_OES,16,blocks);
+        assert(!errors && calls==before && compressed_calls==1);
+        const uint32_t tile=pvz2_etc1_tile_blocks(16,8);
+        const uint8_t *b0=storage+pvz2_etc1_block_offset(tile,2,1), *b1=storage+pvz2_etc1_block_offset(tile,3,1);
+        assert(b0[0]==blocks[3] && b0[3]==blocks[0] && b0[4]==blocks[7] && b0[7]==blocks[4]);
+        assert(b1[0]==blocks[11] && b1[7]==blocks[12]);
+        unsigned changed=0; for(unsigned i=0;i<sizeof(storage);i++) changed+=storage[i]!=0xee;
+        assert(changed<=16);                          /* only the two target blocks */
+        uint8_t copy[sizeof(storage)]; memcpy(copy,storage,sizeof(storage));
+        glCompressedTexSubImage2D_soloader(GL_TEXTURE_2D,0,2,0,4,4,GL_ETC1_RGB8_OES,8,blocks);   /* unaligned */
+        glCompressedTexSubImage2D_soloader(GL_TEXTURE_2D,0,12,4,8,4,GL_ETC1_RGB8_OES,16,blocks);  /* past edge */
+        glCompressedTexSubImage2D_soloader(GL_TEXTURE_2D,0,0,0,6,4,GL_ETC1_RGB8_OES,16,blocks);   /* partial inside */
+        glCompressedTexSubImage2D_soloader(GL_TEXTURE_2D,0,0,0,4,4,GL_ETC1_RGB8_OES,9,blocks);    /* bad size */
+        mock_gxm.format=0x0c000000u;                  /* bound texture is not ETC1 */
+        glCompressedTexSubImage2D_soloader(GL_TEXTURE_2D,0,0,0,4,4,GL_ETC1_RGB8_OES,8,blocks);
+        assert(errors==5 && !memcmp(copy,storage,sizeof(storage)));
+        mock_gxm.format=SCE_GXM_TEXTURE_BASE_FORMAT_ETC1; mock_gxm.width=14; errors=0;
+        glCompressedTexSubImage2D_soloader(GL_TEXTURE_2D,0,12,0,2,4,GL_ETC1_RGB8_OES,8,blocks);  /* right edge */
+        assert(!errors);
+        free(blocks); etc1_software=1;
+        puts("PASS: native ETC1 keeps full resolution without CPU decode; sub-images write only their blocks; misaligned, out-of-range, short and non-ETC1 updates rejected");
     }
     if(!strcmp(scenario,"all") || !strcmp(scenario,"half-filter")) {
         uint8_t *large=calloc(1024*1024,4);assert(large);
