@@ -192,7 +192,10 @@ locations migrate automatically; conflicting copies are preserved and reported.
 - Slowdowns during power activation.
 - FPS drops when many zombies are on screen.
 - You may experience crashes; the loader is very early in development.
-- First-time shader compilation can stall new scenes.
+- Shader compilation can stall a scene the first time it appears. Compiled
+  shaders are kept in `userdata/shader_cache/` for later launches. If graphics
+  look wrong after changing tools or files, delete that folder; an empty
+  `userdata/no_shader_cache.txt` turns the cache off.
 
 See [the private testing guide](docs/private-testing.md) for the current evidence
 and the short test route.

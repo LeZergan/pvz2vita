@@ -13,7 +13,7 @@ with a.loader_elf.open('rb') as f:
  sy={s.name:s['st_value'] for s in e.get_section_by_name('.symtab').iter_symbols()}
 stop=0x831ff000;delays=[]
 def hook(uc,at,size,_):
- if at in [sy['__wrap_sceKernelDelayThread']&~1,sy['sceKernelDelayThread']&~1]:
+ if at in [sy[n]&~1 for n in ('__wrap_sceKernelDelayThread','sceKernelDelayThread') if n in sy]:
   delays.append(uc.reg_read(UC_ARM_REG_R0));assert delays[-1]==50
   if len(delays)==3:uc.mem_write(sy['g_tracked_refs_lock'],b'\0')
   uc.reg_write(UC_ARM_REG_R0,0);uc.reg_write(UC_ARM_REG_PC,uc.reg_read(UC_ARM_REG_LR))

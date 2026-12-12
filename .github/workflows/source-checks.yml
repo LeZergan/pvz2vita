@@ -53,6 +53,7 @@ jobs:
       - run: python scripts/check-import-resolver.py
       - run: python scripts/check-fastdiv.py
       - run: python scripts/check-save-guard.py
+      - run: python scripts/check-shader-cache.py
   vpk:
     runs-on: ubuntu-latest
     container:
@@ -69,3 +70,29 @@ jobs:
         with:
           name: pvz2-vita-vpk
           path: out/pvz2-vita-latest.vpk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pvz2-loader-elf
+          path: build-vita-direct/pvz2_loader
+  arm:
+    # Execute the linked loader's own ARM code (pinned vitaGL included) under
+    # Unicorn. Checks that also need the proprietary game library run locally.
+    needs: vpk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install unicorn==2.1.4 pyelftools
+      - uses: actions/download-artifact@v4
+        with:
+          name: pvz2-loader-elf
+          path: build-vita-direct
+      - run: |
+          set -e
+          for check in cache-crc cond-destroy jni-lock jni-unicode native-waits pixels \
+                       shader-pairs sync-waits texture-storage; do
+            python scripts/check-$check-arm.py --loader-elf build-vita-direct/pvz2_loader
+          done
+          python scripts/check-stall-overhead-arm.py --loader-elf build-vita-direct/pvz2_loader --expected-lookups 1

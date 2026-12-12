@@ -36,6 +36,22 @@ set(DATA_PATH "${GAME_DATA_PATH}userdata/")
 add_definitions(-DDATA_PATH="${DATA_PATH}")
 add_definitions(-DGAME_DATA_PATH="${GAME_DATA_PATH}")
 
+# Persistent shader-pair cache key: compiled binaries depend on the exact
+# vitaGL (GLSL translator, serialization) and vitaShaRK builds linked here.
+find_library(PVZ2_VITAGL_LIBRARY vitaGL)
+find_library(PVZ2_VITASHARK_LIBRARY vitashark)
+set(PVZ2_SHADER_TOOLCHAIN_ID "")
+foreach(lib IN ITEMS PVZ2_VITAGL_LIBRARY PVZ2_VITASHARK_LIBRARY)
+  if (NOT ${lib})
+    message(FATAL_ERROR "${lib} not found in the VitaSDK")
+  endif ()
+  file(SHA256 "${${lib}}" lib_hash)
+  string(SUBSTRING "${lib_hash}" 0 16 lib_hash)
+  string(APPEND PVZ2_SHADER_TOOLCHAIN_ID "${lib_hash}")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${${lib}}")
+endforeach ()
+add_definitions(-DPVZ2_SHADER_TOOLCHAIN_ID="${PVZ2_SHADER_TOOLCHAIN_ID}")
+
 # vitaGL GLES path (no PVR native driver, no SDL, no FMOD).
 option(USE_SCELIBC_IO "Use SceLibcBridge for IO" OFF)
 if (USE_SCELIBC_IO)
@@ -136,6 +152,7 @@ add_executable(${CMAKE_PROJECT_NAME}
                source/utils/port_locale.c
                source/utils/save_editor.cpp
                source/utils/save_guard.c
+               source/utils/shader_cache.c
                source/utils/telemetry.c
                source/utils/stall_watch.c
                source/utils/native_waits.c

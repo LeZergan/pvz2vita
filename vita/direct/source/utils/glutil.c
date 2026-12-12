@@ -17,6 +17,7 @@
 #include "utils/controller.h"
 #include "utils/fps_preference.h"
 #include "utils/sprite_uniforms.h"
+#include "utils/shader_cache.h"
 
 #include "reimpl/egl.h"
 #include "utils/utils.h"
@@ -56,9 +57,13 @@ static unsigned pvz2_pair_hits, pvz2_pair_misses, pvz2_pair_bypasses;
 static void shader_pairs_source_changed(GLuint shader);
 #endif
 void pvz2_gl_shader_stats(char *out, size_t size) {
-    snprintf(out, size, "binds=%u redundant_skipped=%u link_us=%u mat4_skipped=%u pair_hit=%u miss=%u bypass=%u sprite_uniform_skipped=%u",
+    Pvz2ShaderCacheStats disk;
+    pvz2_shader_cache_take_stats(&disk);
+    snprintf(out, size, "binds=%u redundant_skipped=%u link_us=%u mat4_skipped=%u pair_hit=%u miss=%u bypass=%u "
+             "disk_hit=%u disk_miss=%u disk_rejected=%u disk_stored=%u disk_store_failed=%u sprite_uniform_skipped=%u",
              pvz2_program_binds, pvz2_program_binds_skipped, pvz2_program_link_us, pvz2_matrix_uploads_skipped,
-             pvz2_pair_hits, pvz2_pair_misses, pvz2_pair_bypasses, sprite_uniform_skipped);
+             pvz2_pair_hits, pvz2_pair_misses, pvz2_pair_bypasses, disk.hits, disk.misses, disk.rejected,
+             disk.stored, disk.store_failed, sprite_uniform_skipped);
     sprite_uniform_skipped = 0;
     pvz2_program_binds = pvz2_program_binds_skipped = pvz2_program_link_us = 0;
     pvz2_matrix_uploads_skipped = 0;
@@ -1370,6 +1375,63 @@ static void pvz2_initialize_vitagl(int ram_reserve_mb) {
     telemetry_log("GPU", "graphics resources ready; resolution_fallback=%u", (unsigned)fallback);
 }
 
+#ifndef PVZ2_SHADER_TOOLCHAIN_ID
+#define PVZ2_SHADER_TOOLCHAIN_ID "unknown-toolchain"
+#endif
+#define PVZ2_SHADER_COMPILER_OPTIONS "shark O2 fastmath fastprecision fastint"
+
+/* A serialized vitaGL shader is [u32 matrix count][u32 parameter index]...
+ * followed by the GXP program. Check the GXP before glShaderBinary registers
+ * it with the shader patcher: complete, self-consistent, of the expected stage,
+ * with in-range matrix indices and no uniform-buffer parameters (whose block
+ * descriptions a binary load does not restore). */
+static int pvz2_gxp_blob_ok(const void *blob, size_t len, int fragment) {
+    if (!blob || len < 4u + 32u || ((uintptr_t)blob & 3u)) return 0;
+    uint32_t matrices;
+    memcpy(&matrices, blob, sizeof(matrices));
+    if (matrices > 256u || 4u + 4u * (size_t)matrices + 32u > len) return 0;
+    const uint8_t *gxp = (const uint8_t *)blob + 4u + 4u * (size_t)matrices;
+    const size_t gxp_len = len - 4u - 4u * (size_t)matrices;
+    uint32_t declared;
+    memcpy(&declared, gxp + 8, sizeof(declared));
+    if (memcmp(gxp, "GXP", 4) || declared != gxp_len) return 0;
+    const SceGxmProgram *program = (const SceGxmProgram *)gxp;
+    if (sceGxmProgramCheck(program) != 0 || sceGxmProgramGetSize(program) != gxp_len ||
+        sceGxmProgramGetType(program) != (fragment ? SCE_GXM_FRAGMENT_PROGRAM : SCE_GXM_VERTEX_PROGRAM))
+        return 0;
+    const unsigned count = sceGxmProgramGetParameterCount(program);
+    for (uint32_t i = 0; i < matrices; ++i) {
+        uint32_t index;
+        memcpy(&index, (const uint8_t *)blob + 4u + 4u * i, sizeof(index));
+        if (index >= count) return 0;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        const SceGxmProgramParameter *param = sceGxmProgramGetParameter(program, i);
+        if (!param || sceGxmProgramParameterGetCategory(param) == SCE_GXM_PARAMETER_CATEGORY_UNIFORM_BUFFER)
+            return 0;
+    }
+    return 1;
+}
+
+/* Compiled pairs persist under DATA_PATH "shader_cache/<build key>".
+ * The key changes with the vitaGL/vitaShaRK libraries, compiler options and
+ * the installed system compiler module, so stale binaries are never loaded. */
+static void pvz2_configure_shader_cache(const char *compiler_path) {
+    if (file_exists(DATA_PATH "no_shader_cache.txt")) {
+        telemetry_log("GPU", "persistent shader cache disabled by no_shader_cache.txt");
+        return;
+    }
+    SceIoStat st;
+    memset(&st, 0, sizeof(st));
+    sceIoGetstat(compiler_path, &st);
+    char identity[192];
+    snprintf(identity, sizeof(identity), "%s|%s|shacccg=%lld",
+             PVZ2_SHADER_TOOLCHAIN_ID, PVZ2_SHADER_COMPILER_OPTIONS, (long long)st.st_size);
+    const uint64_t key = pvz2_shader_cache_hash(0, identity, strlen(identity));
+    pvz2_shader_cache_configure(DATA_PATH "shader_cache", key, pvz2_gxp_blob_ok);
+    telemetry_log("GPU", "persistent shader cache %016llx (%s)", (unsigned long long)key, identity);
+}
+
 void gl_init() {
     /* Idempotent: PvZ2's Java GLSurfaceView owns EGL on Android, so the engine
      * calls GL blindly WITHOUT ever calling eglInitialize — main.c therefore
@@ -1467,8 +1529,9 @@ void gl_init() {
      * successful initialization to vitaGL so it does not initialize twice. */
     extern GLboolean is_shark_online;          /* vitaGL global (gxm.c) */
     shark_set_allocators(malloc, free);
-    int sk = shark_init("ur0:data/external/libshacccg.suprx");
-    if (sk < 0) sk = shark_init("ur0:data/libshacccg.suprx");
+    const char *compiler_path = "ur0:data/external/libshacccg.suprx";
+    int sk = shark_init(compiler_path);
+    if (sk < 0) sk = shark_init(compiler_path = "ur0:data/libshacccg.suprx");
     l_info("gl_init: shark_init = 0x%08X (%d)", (unsigned)sk, sk);
     if (sk >= 0) {
         is_shark_online = GL_TRUE;
@@ -1477,6 +1540,7 @@ void gl_init() {
          * stalls from steady menu/animation cost in device logs. */
         vglSetupRuntimeShaderCompiler(SHARK_OPT_DEFAULT, GL_TRUE, GL_TRUE, GL_TRUE);
         telemetry_log("GPU", "shader optimization O2; native resolution, no MSAA");
+        pvz2_configure_shader_cache(compiler_path);
         l_info("gl_init: forced is_shark_online=1 (runtime shader compiler up via malloc)");
     } else {
         fatal_error("The shader compiler could not load (0x%08x).\nReinstall libshacccg.suprx with ShaRKBR33D,\nthen reboot your Vita.\n\nExpected: ur0:data/libshacccg.suprx\nor ur0:data/external/libshacccg.suprx", (unsigned)sk);

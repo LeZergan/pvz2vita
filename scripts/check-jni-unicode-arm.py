@@ -38,7 +38,8 @@ def cstring(ptr):
         out.append(c)
         assert len(out)<0x10000
 entries={}
-for name in ['malloc','calloc','realloc','free','_fjni_log_error','_fjni_log_debug','_fjni_log_info','_fjni_log_warn']:
+for name in ['malloc','calloc','realloc','free','_fjni_log_error','_fjni_log_debug','_fjni_log_info','_fjni_log_warn',
+             'sceClibMemcpy','sceClibMemmove','sceClibMemset']:
     if name not in symbols:continue
     addr=symbols[name]; entries[addr&~1]=name
     u.mem_write(addr&~1,b'\x70\x47' if addr&1 else struct.pack('<I',0xe12fff1e))
@@ -53,6 +54,14 @@ def hook(uc,addr,size,data):
     if name=='malloc':result=alloc(x)
     elif name=='calloc':result=alloc(x*y)
     elif name=='free':free(x)
+    elif name in ('sceClibMemcpy','sceClibMemmove'):
+        n=uc.reg_read(UC_ARM_REG_R2)
+        if n:uc.mem_write(x,bytes(uc.mem_read(y,n)))
+        result=x
+    elif name=='sceClibMemset':
+        n=uc.reg_read(UC_ARM_REG_R2)
+        if n:uc.mem_write(x,bytes([y&0xff])*n)
+        result=x
     elif name=='realloc':
         result=alloc(y)
         if x:uc.mem_write(result,bytes(uc.mem_read(x,min(y,allocations[x]))));free(x)
