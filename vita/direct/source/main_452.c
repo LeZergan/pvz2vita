@@ -39,6 +39,9 @@
 #include "utils/port_menu.h"
 #include "utils/dialog.h"
 #include "reimpl/rsb_index_vita.h"
+#include "reimpl/fastdiv.h"
+#include "reimpl/lookup_fast.h"
+#include "reimpl/sprite_uv_fast.h"
 
 #define PVZ2_PATH GAME_DATA_PATH "libPVZ2.so"
 #ifndef PVZ2_SKIP_BOOT_CHECKS
@@ -175,6 +178,30 @@ static void install_resource_error_logging(void) {
     telemetry_log("INPUT", "native text dispatch trace=%s", text_dispatch_original ? "installed" : "fingerprint mismatch");
 }
 
+/* Read-only reimplementations of two hot game routines (object handle lookup
+ * and sprite atlas UVs). Each mirrors exact 4.5.2 code, verified by an FNV
+ * fingerprint over every range it reproduces, and falls back to the original
+ * for anything unusual. Ported from the jessperler88 fork, device-verified. */
+static void install_hot_path_replacements(void) {
+    if (lookup_fast_prepare(so_mod_pvz2.text_base) == 0) {
+        void *original = trace_bridge(LOOKUP_FAST_OFFSET, LOOKUP_FAST_FIRST, LOOKUP_FAST_SECOND,
+                                      lookup_fast_entry());
+        if (original) lookup_fast_set_original(original);
+        telemetry_log("PATCH", "fast object lookup=%s", original ? "installed" : "entry mismatch");
+    } else {
+        telemetry_log("PATCH", "fast object lookup skipped (fingerprint 0x%08x)",
+                      (unsigned)lookup_fast_fingerprint(so_mod_pvz2.text_base));
+    }
+    if (sprite_uv_prepare(so_mod_pvz2.text_base) == 0) {
+        void *original = trace_bridge(SPRITE_UV_OFFSET, SPRITE_UV_FIRST, SPRITE_UV_SECOND, sprite_uv_entry());
+        if (original) sprite_uv_set_original(original);
+        telemetry_log("PATCH", "fast sprite atlas lookup=%s", original ? "installed" : "entry mismatch");
+    } else {
+        telemetry_log("PATCH", "fast sprite atlas lookup skipped (fingerprint 0x%08x)",
+                      (unsigned)sprite_uv_fingerprint(so_mod_pvz2.text_base));
+    }
+}
+
 static int load_exact_452(void) {
     static const uintptr_t bases[] = {0x98000000u, 0x9c000000u, 0xa0000000u};
     int result = -1;
@@ -199,13 +226,20 @@ static int load_exact_452(void) {
 
     result = so_relocate(&so_mod_pvz2);
     if (result != 0) return result;
+    /* Must follow relocation (which binds the game's own helpers) and precede
+     * any game code. Division by zero keeps the original helpers' behaviour. */
+    if (pvz2_fastdiv_install(&so_mod_pvz2) != 0)
+        telemetry_log("PATCH", "fast division skipped (helper symbols missing)");
     if (resolve_imports(&so_mod_pvz2) != 0) return -3;
     extern int placement452_install(so_module *);
     if (placement452_install(&so_mod_pvz2) != 0) {
         telemetry_log("FATAL", "4.5.2 placement grid patch fingerprint mismatch");
         return -2;
     }
+    extern int use_action452_install(so_module *);
+    use_action452_install(&so_mod_pvz2); /* non-fatal: logs on mismatch */
     install_resource_error_logging();
+    install_hot_path_replacements();
     so_flush_caches(&so_mod_pvz2);
     return 0;
 }

@@ -125,6 +125,10 @@ add_executable(${CMAKE_PROJECT_NAME}
                source/utils/launch_state.c
                source/utils/loading_screen.c
                source/utils/placement_452.c
+               source/utils/use_action_452.c
+               source/reimpl/fastdiv.c
+               source/reimpl/lookup_fast.c
+               source/reimpl/sprite_uv_fast.c
                source/utils/pixel_workers.c
                source/utils/logger.c
                source/utils/settings.c
@@ -159,6 +163,9 @@ target_include_directories(${CMAKE_PROJECT_NAME}
 target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
                         ${CMAKE_SOURCE_DIR}/lib/pvr/stubs_gen)
 
+# vita-elf-create appends the SCE module info after the text segment; reserve
+# room so a code-size change can never make it overlap the data segment.
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -Wl,--defsym=__sce_headroom=0x4000)
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -Wl,--wrap=pthread_cond_destroy)
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
     -Wl,--wrap=pthread_cond_wait -Wl,--wrap=pthread_cond_timedwait
