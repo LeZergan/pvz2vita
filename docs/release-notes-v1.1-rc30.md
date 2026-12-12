@@ -22,7 +22,10 @@ only; no loading, memory or FPS result has been measured on a Vita.
 - **Shaders:** compiled shader pairs are stored in `userdata/shader_cache/` and
   reused on later launches, avoiding repeat compiles.
 - **Memory:** the per-frame vertex pool drops from 32 MiB to 12 MiB; frame reports
-  log its peak use and any overflows.
+  log its peak use and any overflows. ETC1, alpha and 16-bit uploads no longer
+  make RGBA8 copies (16 MiB for a 2048x2048 image) in the game's own 160 MiB
+  heap, the heap whose exhaustion earlier crash dumps show. Whether that avoids
+  those crashes is not yet tested.
 - **Stability:** fixes from the jessperler88 fork, offline mode covering every
   socket import, and NULL-path guards found by static analysis.
 - **Build:** builds against the current softfp VitaSDK; CI now produces a VPK.

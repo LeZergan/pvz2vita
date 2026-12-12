@@ -17,7 +17,9 @@ and create `ux0:data/pvz2/logging/` for the first runs.
 4. Play a busy wave and Zen Garden. Compare smoothness with RC29 on the same
    save. Frame reports' `[GPU]` line shows `vtx_over` (should stay 0),
    `big_rgba_half` (art halved for lack of memory; should usually be 0) and
-   `tex16` (16-bit images kept native; report the value either way).
+   `tex16` (16-bit images kept native; report the value either way). Note
+   the lowest `heap_free` on the `[PERF]` line and `ram` on `[GPU]` during
+   the longest session; they show which memory pool has room to spare.
 5. Check pause, suspend/resume, audio, pointer/touch, seed-tray controls,
    the boot settings and keyboard input as in RC29.
 

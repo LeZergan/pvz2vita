@@ -33,7 +33,7 @@ static const char *g_active_path = NULL;
  * or failed card must never make the renderer wait for periodic diagnostics.
  * Monotonic unsigned indices also work across counter wraparound. */
 #define REPORT_SLOTS 2u
-static char g_reports[REPORT_SLOTS][1700];
+static char g_reports[REPORT_SLOTS][1800];
 static atomic_uint g_report_write, g_report_read;
 static unsigned g_reports_dropped;
 static int g_reports_enabled;

@@ -34,7 +34,7 @@ static int sceIoOpen(const char *p,int f,int m) { ++opens;return fail_io ? -1:1;
 static int sceIoClose(int fd) { return 0; }
 static void bounded_log_write(int *fd,const char *p,const char *line,size_t n) {
     if (!strncmp(line,"[BOOT]",6)) return;
-    unsigned seq,payload;assert(n<1700 && line[n-1]=='\n');
+    unsigned seq,payload;assert(n<1800 && line[n-1]=='\n');
     assert(sscanf(line,"[FPS] n=%u payload=%u",&seq,&payload)==2);
     assert(seq>last && payload==seq*17 && strstr(line,"[REPORTQ] dropped="));last=seq;++writes;
 }
