@@ -42,6 +42,7 @@ jobs:
       - run: python scripts/check-asset-manager.py
       - run: python scripts/check-asset-vfd.py
       - run: python scripts/check-rsb-concurrency.py
+      - run: python scripts/check-rsb-cache.py
       - run: python scripts/check-fatal-dialog.py
       - run: python scripts/check-texture-units.py
       - run: python scripts/check-time-bridge.py

@@ -12,6 +12,11 @@ only; no loading, memory or FPS result has been measured on a Vita.
   and RGBA4444/RGB565 art stays 16-bit, all at full resolution, instead of being
   expanded to RGBA. Large RGBA art is
   halved only when graphics memory would otherwise run out (previously always).
+- **Loading:** resource blocks already unpacked to `userdata/cache/` are no
+  longer read back in full on each launch to be checked. Extraction now syncs
+  each block to the card before marking it complete, so later launches check
+  only the size and the much smaller compressed source. Caches from older
+  builds get one last full check.
 - **Shaders:** compiled shader pairs are stored in `userdata/shader_cache/` and
   reused on later launches, avoiding repeat compiles.
 - **Memory:** the per-frame vertex pool drops from 32 MiB to 12 MiB; frame reports

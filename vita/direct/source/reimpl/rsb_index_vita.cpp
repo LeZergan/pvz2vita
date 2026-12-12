@@ -20,6 +20,7 @@
 #include <cctype>
 #include <cstdio>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -224,9 +225,30 @@ bool load_index() {
 
 } // namespace
 
-/* g_cache_lock is held by the caller. Check both source and cached output before
- * reusing a prior run's block; interrupted/corrupt/stale caches are rebuilt. */
+/* g_cache_lock is held by the caller.
+ *
+ * A block's .meta records the CRCs of its compressed source and unpacked
+ * output. Version 2 means the output was synced to storage before the meta
+ * was published (at extraction, or after an older cache passed a full
+ * read-back), so a file of the exact size is reused without reading it again;
+ * the source CRC, over the much smaller compressed block, still rejects a
+ * changed archive. Version 1 caches were written without sync and get the
+ * full read-back once. Interrupted, stale and truncated caches are rebuilt. */
 static std::unordered_map<uint32_t, std::string> g_block_cache;
+enum : uint32_t { kMetaMagic = 0x32434250u, kMetaUnsynced = 1, kMetaSynced = 2 };
+static bool sync_close(FILE *file) {
+    bool ok = std::fflush(file) == 0 && fsync(fileno(file)) == 0;
+    return std::fclose(file) == 0 && ok;
+}
+static void write_meta(const char *path, const uint32_t (&h)[6]) {
+    const std::string meta = std::string(path) + ".meta", temp = meta + ".tmp";
+    FILE *file = std::fopen(temp.c_str(), "wb");
+    if (!file) return;
+    bool saved = std::fwrite(h, sizeof(h), 1, file) == 1;
+    if (!sync_close(file)) saved = false;
+    if (saved) { std::remove(meta.c_str()); saved = std::rename(temp.c_str(), meta.c_str()) == 0; }
+    if (!saved) std::remove(temp.c_str());
+}
 static bool crc_range(const char *path, uint32_t offset, uint32_t length,
                        uint32_t expected_crc, bool exact_file_size) {
     FILE *file = std::fopen(path, "rb");
@@ -252,10 +274,19 @@ static bool cached_block_valid(const char *path, const Entry &entry) {
     if (!file) return false;
     uint32_t h[6] = {};
     bool ok = std::fread(h, sizeof(h), 1, file) == 1 && std::fgetc(file) == EOF &&
-        h[0] == 0x32434250u && h[1] == 1 && h[4] == entry.block_size && h[5] == entry.unpacked_size;
+        h[0] == kMetaMagic && (h[1] == kMetaUnsynced || h[1] == kMetaSynced) &&
+        h[4] == entry.block_size && h[5] == entry.unpacked_size;
     std::fclose(file);
-    return ok && crc_range(pvz2_obb_path(), entry.block_offset, entry.block_size, h[2], false) &&
-                 crc_range(path, 0, entry.unpacked_size, h[3], true);
+    if (!ok || !crc_range(pvz2_obb_path(), entry.block_offset, entry.block_size, h[2], false))
+        return false;
+    if (h[1] == kMetaSynced) {
+        struct stat st;
+        return stat(path, &st) == 0 && st.st_size == off_t(entry.unpacked_size);
+    }
+    if (!crc_range(path, 0, entry.unpacked_size, h[3], true)) return false;
+    h[1] = kMetaSynced;   /* read back intact from storage: durable from now on */
+    write_meta(path, h);
+    return true;
 }
 static bool cache_block(Entry &entry) {
     /* Published paths never change, so JNI callers can safely copy c_str()
@@ -283,6 +314,7 @@ static bool cache_block(Entry &entry) {
         return true;
     }
     std::string partial = std::string(path) + ".tmp";
+    std::remove((std::string(path) + ".meta").c_str());   /* describes the old data */
     g_active_block.store(entry.block_offset, std::memory_order_relaxed);
     g_written.store(0, std::memory_order_relaxed);
     g_expected.store(entry.unpacked_size, std::memory_order_relaxed);
@@ -335,7 +367,7 @@ static bool cache_block(Entry &entry) {
     }
     if (initialized) mz_inflateEnd(&stream);
     std::fclose(input);
-    if (std::fclose(output) != 0) ok = false;
+    if (!sync_close(output)) ok = false;
     ok = ok && written == entry.unpacked_size && result == MZ_STREAM_END;
     if (ok) {
         std::remove(path);
@@ -353,18 +385,11 @@ static bool cache_block(Entry &entry) {
     g_block_cache.emplace(entry.block_offset, entry.cache_path);
     g_active_block.store(0, std::memory_order_relaxed);
     ++g_blocks_ready;
-    /* Publish validation metadata only after the complete data file. Failure
+    /* Publish validation metadata only after the synced data file. Failure
      * to save metadata merely causes normal extraction next time. */
-    const std::string meta = std::string(path) + ".meta";
-    const std::string temp_meta = meta + ".tmp";
-    FILE *mf = std::fopen(temp_meta.c_str(), "wb");
-    if (mf) {
-        const uint32_t h[] = {0x32434250u, 1, source_crc, output_crc, entry.block_size, entry.unpacked_size};
-        bool saved = std::fwrite(h, sizeof(h), 1, mf) == 1;
-        if (std::fclose(mf) != 0) saved = false;
-        if (saved) { std::remove(meta.c_str()); std::rename(temp_meta.c_str(), meta.c_str()); }
-        else std::remove(temp_meta.c_str());
-    }
+    const uint32_t h[6] = {kMetaMagic, kMetaSynced, source_crc, output_crc,
+                           entry.block_size, entry.unpacked_size};
+    write_meta(path, h);
     l_info("[rsb-cache] block=0x%x extracted=%u", entry.block_offset, written);
     return true;
 }
