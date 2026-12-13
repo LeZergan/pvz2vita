@@ -474,7 +474,7 @@ static void run_frame_loop(void) {
             vita_rsb_format_stats(assets, sizeof(assets));
             extern void opensl_format_stats(char *, size_t);
             opensl_format_stats(audio, sizeof(audio));
-            char shaders[192];
+            char shaders[320];
             extern void pvz2_gl_shader_stats(char *, size_t);
             pvz2_gl_shader_stats(shaders, sizeof(shaders));
             char threads[176];

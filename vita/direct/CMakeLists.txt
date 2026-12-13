@@ -157,6 +157,7 @@ add_executable(${CMAKE_PROJECT_NAME}
                source/utils/stall_watch.c
                source/utils/native_waits.c
                source/utils/fd_resume.c
+               source/utils/gxm_fragment_cache.c
                source/utils/utils.c
                lib/falso_jni/FalsoJNI.c
                lib/falso_jni/FalsoJNI_ImplBridge.c
@@ -192,6 +193,12 @@ target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
     -Wl,--wrap=sceKernelWaitSema -Wl,--wrap=sceKernelLockMutex
     -Wl,--wrap=sceGxmFinish -Wl,--wrap=sceIoRead -Wl,--wrap=sceIoPread)
+# Keep patched fragment programs across blend changes (utils/gxm_fragment_cache.c).
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
+    -Wl,--wrap=sceGxmShaderPatcherCreateFragmentProgram
+    -Wl,--wrap=sceGxmShaderPatcherReleaseFragmentProgram
+    -Wl,--wrap=sceGxmShaderPatcherUnregisterProgram
+    -Wl,--wrap=sceGxmShaderPatcherForceUnregisterProgram)
 # Reopen read-only files whose handles died in standby (utils/fd_resume.c).
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
     -Wl,--wrap=_open_r -Wl,--wrap=_read_r -Wl,--wrap=_lseek_r

@@ -90,6 +90,7 @@ Fallback switches (create an empty file in userdata/, relaunch, delete to undo):
   tex_dsamp_min.txt    containing a size such as 1024: always halve RGBA art
                        at least that wide and tall
   no_gxm_tune.txt      stock graphics memory layout
+  no_frag_cache.txt    re-patch shaders on every blend change, as before
   cpu_adaptive.txt     old battery-saving clock policy: 444 MHz after calm
                        seconds, back to 500 MHz on the next heavy frame
 

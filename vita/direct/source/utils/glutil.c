@@ -17,6 +17,7 @@
 #include "utils/controller.h"
 #include "utils/fps_preference.h"
 #include "utils/sprite_uniforms.h"
+#include "utils/gxm_fragment_cache.h"
 #include "utils/shader_cache.h"
 
 #include "reimpl/egl.h"
@@ -59,11 +60,14 @@ static void shader_pairs_source_changed(GLuint shader);
 void pvz2_gl_shader_stats(char *out, size_t size) {
     Pvz2ShaderCacheStats disk;
     pvz2_shader_cache_take_stats(&disk);
+    unsigned frag_hits = 0, frag_misses = 0, frag_purged = 0;
+    pvz2_fragment_cache_take_stats(&frag_hits, &frag_misses, &frag_purged);
     snprintf(out, size, "binds=%u redundant_skipped=%u link_us=%u mat4_skipped=%u pair_hit=%u miss=%u bypass=%u "
-             "disk_hit=%u disk_miss=%u disk_rejected=%u disk_stored=%u disk_store_failed=%u sprite_uniform_skipped=%u",
+             "disk_hit=%u disk_miss=%u disk_rejected=%u disk_stored=%u disk_store_failed=%u sprite_uniform_skipped=%u "
+             "frag_hit=%u frag_miss=%u frag_purged=%u",
              pvz2_program_binds, pvz2_program_binds_skipped, pvz2_program_link_us, pvz2_matrix_uploads_skipped,
              pvz2_pair_hits, pvz2_pair_misses, pvz2_pair_bypasses, disk.hits, disk.misses, disk.rejected,
-             disk.stored, disk.store_failed, sprite_uniform_skipped);
+             disk.stored, disk.store_failed, sprite_uniform_skipped, frag_hits, frag_misses, frag_purged);
     sprite_uniform_skipped = 0;
     pvz2_program_binds = pvz2_program_binds_skipped = pvz2_program_link_us = 0;
     pvz2_matrix_uploads_skipped = 0;
@@ -1550,6 +1554,11 @@ void gl_init() {
           l_info("gl_init: GXM rings enlarged (VDM=512K vtx=4M frag=1M), vertex pool %uKB",
                  PVZ2_VERTEX_POOL_BYTES / 1024u);
       } }
+    /* Fragment programs stay cached across blend changes (gxm_fragment_cache.c);
+     * no_frag_cache.txt sends every change back through the shader patcher. */
+    { FILE *nf = fopen(DATA_PATH "no_frag_cache.txt", "r");
+      if (nf) { fclose(nf); pvz2_fragment_cache_set_enabled(0);
+                l_info("gl_init: fragment program cache DISABLED (no_frag_cache.txt)"); } }
     /* Keep cached GPU pools opt-in: cache coherence needs device validation
      * against the linked vitaGL build. Triple buffering and VRAM-first allocation
      * are already vitaGL defaults. */
