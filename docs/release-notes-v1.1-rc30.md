@@ -28,7 +28,10 @@ only; no loading, memory or FPS result has been measured on a Vita.
   plant food effects are the frames most likely to do so. Frame reports log its
   peak use and any overflows (`vtx_peak`, `vtx_over`). The cache that skips
   repeated sprite color and sampler uploads now holds 512 entries instead of
-  128, so busy frames with many shaders stop evicting it.
+  128, so busy frames with many shaders stop evicting it. The CPU now stays at
+  500 MHz (444 MHz where the system refuses 500) instead of dropping to 444 MHz
+  after a few calm seconds. Previously the first heavy frame of each wave ran at
+  the lower clock and also paid for the clock switch.
 - **Memory:** ETC1, alpha and 16-bit uploads no longer
   make RGBA8 copies (16 MiB for a 2048x2048 image) in the game's own 160 MiB
   heap, the heap whose exhaustion earlier crash dumps show. Whether that avoids

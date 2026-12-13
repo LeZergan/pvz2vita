@@ -401,9 +401,16 @@ static void run_frame_loop(void) {
     uint32_t peak_us = 0, slow_frames = 0;
     Pvz2PowerPolicy power = {.mhz = cpu_ceiling_mhz, .ceiling_mhz = cpu_ceiling_mhz,
                             .floor_mhz = 444, .next_reduce = sample_start + UINT64_C(10000000)};
-    int power_enabled = 1, arm_mhz = scePowerGetArmClockFrequency();
+    /* Hold the accepted ceiling by default. The adaptive policy dropped to
+     * 444 MHz after a few calm seconds, so the first heavy frame of every wave
+     * or plant food effect ran at the lower clock and paid for a clock switch:
+     * a missed frame exactly when the scene got busy. cpu_adaptive.txt opts
+     * back into it to save battery; cpu_fixed.txt still forces a fixed clock.
+     * Checked once here, never per frame. */
+    int power_enabled = 0, arm_mhz = scePowerGetArmClockFrequency();
     unsigned clock_changes = 0;
-    /* Optional comparison setting; no per-frame file access. */
+    FILE *adaptive_clock = fopen(DATA_PATH "cpu_adaptive.txt", "r");
+    if (adaptive_clock) { fclose(adaptive_clock); power_enabled = 1; }
     FILE *fixed_clock = fopen(DATA_PATH "cpu_fixed.txt", "r");
     if (fixed_clock) { fclose(fixed_clock); power_enabled = 0; }
     telemetry_log("POWER", "adaptive CPU=%d; floor444 ceiling%d MHz; fixed30 FPS", power_enabled, cpu_ceiling_mhz);

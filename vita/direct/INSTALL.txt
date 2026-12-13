@@ -70,8 +70,8 @@ Legacy frame-rate preferences and vsync overrides are ignored.
 Presentation uses vblank and sleeping deadlines, without busy waiting.
 Main thread and helpers share cores 0-2; no single-core pinning.
 Texture conversions use a shared work queue across the caller and two helpers.
-CPU uses 500 MHz if accepted by the system, otherwise 444 MHz.
-Idle reduction stops at 444 MHz; heavy frames restore the accepted ceiling.
+CPU stays at 500 MHz if accepted by the system, otherwise 444 MHz. It no
+longer drops to 444 MHz in calm moments, so busy waves start at full speed.
 No clock plugin is installed or modified by this VPK.
 Normal play disables diagnostic file writes, the stall observer and profiling.
 ETC1 art, alpha masks and 16-bit art stay in their native GPU formats at full
@@ -90,6 +90,8 @@ Fallback switches (create an empty file in userdata/, relaunch, delete to undo):
   tex_dsamp_min.txt    containing a size such as 1024: always halve RGBA art
                        at least that wide and tall
   no_gxm_tune.txt      stock graphics memory layout
+  cpu_adaptive.txt     old battery-saving clock policy: 444 MHz after calm
+                       seconds, back to 500 MHz on the next heavy frame
 
 OPTIONAL LOGGING
 Setup does not create a logging directory. Logging is OFF by default.
