@@ -76,7 +76,8 @@ No clock plugin is installed or modified by this VPK.
 Normal play disables diagnostic file writes, the stall observer and profiling.
 ETC1 art, alpha masks and 16-bit art stay in their native GPU formats at full
 resolution.
-Large RGBA art is halved only when graphics memory would otherwise run short.
+Large RGBA art keeps full size while it fits in video memory (VRAM) with
+32 MiB to spare; otherwise it is halved, as RC29 always did.
 Compiled shaders are kept in userdata/shader_cache/, so later launches skip
 recompiling them. Deleting that folder is safe; it is rebuilt as needed.
 Unpacked resources in userdata/cache/ are reused without re-reading them in
@@ -85,7 +86,7 @@ Fallback switches (create an empty file in userdata/, relaunch, delete to undo):
   alpha_rgba.txt       old RGBA expansion of alpha masks
   packed_rgba.txt      old RGBA expansion of 16-bit (4444/565) art
   no_shader_cache.txt  compile shaders every launch, keep nothing on disk
-  tex_full.txt         never halve large RGBA art
+  tex_full.txt         never halve large RGBA art (may then use main RAM)
   tex_dsamp_min.txt    containing a size such as 1024: always halve RGBA art
                        at least that wide and tall
   no_gxm_tune.txt      stock graphics memory layout
@@ -110,8 +111,8 @@ RC30 builds with the current softfp VitaSDK and passes 40 host checks plus
 11 compiled ARM checks. It has NOT been run on a Vita or Vita3K yet: loading
 time, memory use and FPS changes are unmeasured.
 New in RC30: crash-safe save writes that report real failures, vblank-locked
-30 FPS pacing, native ETC1/alpha textures, a persistent shader cache, a smaller
-vertex pool, memory-aware texture halving and fixes from static analysis.
+30 FPS pacing, native ETC1/alpha textures, a persistent shader cache,
+VRAM-aware texture halving and fixes from static analysis.
 Standby: game files left open while the Vita sleeps are reopened at the same
 position when a read on them fails afterwards (logged as [IO] reopened).
 This is unneeded, and stays idle, when the FdFix plugin is installed.

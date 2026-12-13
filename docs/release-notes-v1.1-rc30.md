@@ -10,8 +10,9 @@ only; no loading, memory or FPS result has been measured on a Vita.
   one, instead of drifting against a 33.3 ms timer.
 - **Textures:** ETC1 art is sampled natively by the GPU, alpha masks stay 8-bit
   and RGBA4444/RGB565 art stays 16-bit, all at full resolution, instead of being
-  expanded to RGBA. Large RGBA art is
-  halved only when graphics memory would otherwise run out (previously always).
+  expanded to RGBA. Large RGBA art stays full size while it fits in video
+  memory (VRAM) with 32 MiB to spare, and is halved otherwise, as RC29 always
+  did. It is never placed in main RAM, which the GPU samples more slowly.
 - **Boot:** the 1.5-second window for the settings buttons no longer holds up
   every launch; it runs while the game library loads.
 - **Loading:** resource blocks already unpacked to `userdata/cache/` are no
@@ -21,8 +22,14 @@ only; no loading, memory or FPS result has been measured on a Vita.
   builds get one last full check.
 - **Shaders:** compiled shader pairs are stored in `userdata/shader_cache/` and
   reused on later launches, avoiding repeat compiles.
-- **Memory:** the per-frame vertex pool drops from 32 MiB to 12 MiB; frame reports
-  log its peak use and any overflows. ETC1, alpha and 16-bit uploads no longer
+- **Busy scenes:** the vertex pool stays at vitaGL's 32 MiB default, as in RC29.
+  Earlier RC30 test builds cut it to 12 MiB. When a frame overflows its share,
+  every later draw in that frame takes a slower allocation, and big waves and
+  plant food effects are the frames most likely to do so. Frame reports log its
+  peak use and any overflows (`vtx_peak`, `vtx_over`). The cache that skips
+  repeated sprite color and sampler uploads now holds 512 entries instead of
+  128, so busy frames with many shaders stop evicting it.
+- **Memory:** ETC1, alpha and 16-bit uploads no longer
   make RGBA8 copies (16 MiB for a 2048x2048 image) in the game's own 160 MiB
   heap, the heap whose exhaustion earlier crash dumps show. Whether that avoids
   those crashes is not yet tested.
