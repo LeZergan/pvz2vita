@@ -54,6 +54,13 @@ static unsigned pvz2_profile_draw_us, pvz2_profile_upload_us, pvz2_profile_uploa
 static unsigned pvz2_program_binds, pvz2_program_binds_skipped, pvz2_program_link_us;
 static unsigned pvz2_matrix_uploads_skipped;
 static unsigned pvz2_pair_hits, pvz2_pair_misses, pvz2_pair_bypasses;
+/* Per-report draw load and skipped game GPU syncs (see glFinish_soloader). */
+static unsigned pvz2_draws_window, pvz2_draws_max, pvz2_draw_frames;
+static unsigned long pvz2_verts_window;
+static unsigned pvz2_gl_finish_skipped, pvz2_gl_flush_skipped;
+#ifndef USE_PVR_PSP2
+static int pvz2_gl_sync_honored;
+#endif
 #ifndef USE_PVR_PSP2
 static void shader_pairs_source_changed(GLuint shader);
 #endif
@@ -1466,11 +1473,18 @@ static void pvz2_vertex_pool_sample(void) {
 }
 
 void pvz2_gl_memory_stats(char *out, size_t size) {
-    snprintf(out, size, "vtx_peak=%uKiB vtx_over=%u big_rgba_full=%u big_rgba_half=%u tex16=%u",
+    const unsigned frames = pvz2_draw_frames ? pvz2_draw_frames : 1u;
+    snprintf(out, size, "vtx_peak=%uKiB vtx_over=%u big_rgba_full=%u big_rgba_half=%u tex16=%u "
+             "draws_avg=%u draws_max=%u verts_avg=%lu finish_skip=%u flush_skip=%u",
              (unsigned)(pvz2_vertex_peak / 1024u), (unsigned)pvz2_vertex_overruns,
-             pvz2_large_full, pvz2_large_halved, pvz2_tex16_native);
+             pvz2_large_full, pvz2_large_halved, pvz2_tex16_native,
+             pvz2_draws_window / frames, pvz2_draws_max, pvz2_verts_window / frames,
+             pvz2_gl_finish_skipped, pvz2_gl_flush_skipped);
     pvz2_vertex_peak = 0;
     pvz2_vertex_overruns = 0;
+    pvz2_draws_window = pvz2_draws_max = pvz2_draw_frames = 0;
+    pvz2_verts_window = 0;
+    pvz2_gl_finish_skipped = pvz2_gl_flush_skipped = 0;
 }
 
 void gl_init() {
@@ -1559,6 +1573,11 @@ void gl_init() {
     { FILE *nf = fopen(DATA_PATH "no_frag_cache.txt", "r");
       if (nf) { fclose(nf); pvz2_fragment_cache_set_enabled(0);
                 l_info("gl_init: fragment program cache DISABLED (no_frag_cache.txt)"); } }
+    /* Game glFinish/glFlush calls are skipped (see glFinish_soloader);
+     * gl_sync.txt passes them to vitaGL again. */
+    { FILE *gs = fopen(DATA_PATH "gl_sync.txt", "r");
+      if (gs) { fclose(gs); pvz2_gl_sync_honored = 1; }
+      telemetry_log("GPU", "game glFinish/glFlush %s", pvz2_gl_sync_honored ? "honored (gl_sync.txt)" : "skipped"); }
     /* Keep cached GPU pools opt-in: cache coherence needs device validation
      * against the linked vitaGL build. Triple buffering and VRAM-first allocation
      * are already vitaGL defaults. */
@@ -1728,6 +1747,10 @@ void gl_swap() {
             }
         }
         s_last_us = now_us;
+        pvz2_draws_window += g_frame_draw_calls;
+        pvz2_verts_window += g_frame_draw_verts;
+        if (g_frame_draw_calls > pvz2_draws_max) pvz2_draws_max = g_frame_draw_calls;
+        ++pvz2_draw_frames;
         g_frame_draw_calls = 0;
         g_frame_draw_verts = 0;
     }
@@ -2372,13 +2395,32 @@ void glClear_soloader(GLbitfield mask) {
     launch_state_mark_gl_phase(0);
 }
 
+/* Game-issued GPU syncs are skipped in the vitaGL build. vitaGL's glFinish ends
+ * the current scene and blocks until the GPU is idle; its glFlush also ends the
+ * scene, so the next draw pays for starting another scene on the same target.
+ * vitaGL keeps scenes in submission order, copies client arrays and texture
+ * data when they are passed in, defers frees to its collector, and its own
+ * readback paths (glReadPixels, queries) wait for the GPU themselves. The one
+ * visible difference: a texture rewritten in place with glTexSubImage2D after
+ * a finish now also shows its new contents in draws issued before the finish
+ * in the same frame. A per-frame glFinish would make each frame cost game time
+ * PLUS GPU time instead of the larger of the two, which busy waves and effects
+ * cannot afford. gl_sync.txt (read in gl_init) restores both calls. The PVR
+ * build keeps them: that driver needs a finish to resolve tiles before an FBO
+ * is sampled. */
 void glFinish_soloader(void) {
+#ifndef USE_PVR_PSP2
+    if (!pvz2_gl_sync_honored) { ++pvz2_gl_finish_skipped; return; }
+#endif
     launch_state_mark_gl_phase(5);
     glFinish();
     launch_state_mark_gl_phase(0);
 }
 
 void glFlush_soloader(void) {
+#ifndef USE_PVR_PSP2
+    if (!pvz2_gl_sync_honored) { ++pvz2_gl_flush_skipped; return; }
+#endif
     launch_state_mark_gl_phase(6);
     glFlush();
     launch_state_mark_gl_phase(0);

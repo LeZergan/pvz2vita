@@ -35,7 +35,14 @@ only; no loading, memory or FPS result has been measured on a Vita.
   again whenever the blend mode changes between draws with the same program,
   as when additive hit flashes, glows and particles are drawn between ordinary
   sprites. Patched shaders are now kept and reused for each blend mode instead.
-  `[SHADERS] frag_hit` counts the re-patches avoided.
+  `[SHADERS] frag_hit` counts the re-patches avoided. If the game calls
+  glFinish or glFlush, vitaGL ends its current batch of GPU work there, and
+  glFinish also makes the CPU wait until the GPU is idle. Called every frame,
+  that makes a frame take game time plus GPU time instead of the longer of the
+  two. Both calls are now skipped; vitaGL already orders and synchronizes its
+  own work. It is not yet known whether this game calls them: `[GPU]
+  finish_skip` and `flush_skip` count them, next to the draw calls per frame
+  (`draws_avg`, `draws_max`).
 - **Memory:** ETC1, alpha and 16-bit uploads no longer
   make RGBA8 copies (16 MiB for a 2048x2048 image) in the game's own 160 MiB
   heap, the heap whose exhaustion earlier crash dumps show. Whether that avoids
