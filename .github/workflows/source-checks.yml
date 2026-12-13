@@ -55,6 +55,7 @@ jobs:
       - run: python scripts/check-fastdiv.py
       - run: python scripts/check-save-guard.py
       - run: python scripts/check-shader-cache.py
+      - run: python scripts/check-fd-resume.py
   vpk:
     runs-on: ubuntu-latest
     container:
@@ -93,7 +94,7 @@ jobs:
       - run: |
           set -e
           for check in cache-crc cond-destroy jni-lock jni-unicode native-waits pixels \
-                       shader-pairs sync-waits texture-storage; do
+                       shader-pairs sync-waits texture-storage fd-resume; do
             python scripts/check-$check-arm.py --loader-elf build-vita-direct/pvz2_loader
           done
           python scripts/check-stall-overhead-arm.py --loader-elf build-vita-direct/pvz2_loader --expected-lookups 1

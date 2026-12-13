@@ -106,12 +106,15 @@ Old logs remain untouched when logging is disabled.
 On-screen setup/error messages still work.
 
 BUILD STATUS
-RC30 builds with the current softfp VitaSDK and passes 39 host checks plus
-10 compiled ARM checks. It has NOT been run on a Vita or Vita3K yet: loading
+RC30 builds with the current softfp VitaSDK and passes 40 host checks plus
+11 compiled ARM checks. It has NOT been run on a Vita or Vita3K yet: loading
 time, memory use and FPS changes are unmeasured.
 New in RC30: crash-safe save writes that report real failures, vblank-locked
 30 FPS pacing, native ETC1/alpha textures, a persistent shader cache, a smaller
 vertex pool, memory-aware texture halving and fixes from static analysis.
-Suspend/resume behaves as in RC29; this build adds no new handling for it.
+Standby: game files left open while the Vita sleeps are reopened at the same
+position when a read on them fails afterwards (logged as [IO] reopened).
+This is unneeded, and stays idle, when the FdFix plugin is installed.
+It is untested on a Vita. Files being written are not reopened.
 The fixed 30 FPS target is not a guarantee against heavy-wave slowdowns.
 Package version remains 01.01 for compatibility with existing test installations.

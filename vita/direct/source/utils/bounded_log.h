@@ -17,7 +17,15 @@ static inline void bounded_log_write(SceUID *fd, const char *path,
         *fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0644);
     if (*fd < 0) return;
     SceOff position = sceIoLseek(*fd, 0, SCE_SEEK_END);
-    if (position < 0) return;
+    if (position < 0) {
+        /* A handle kept open across standby stops working: reopen once,
+         * or logging would end for the rest of the session. */
+        sceIoClose(*fd);
+        *fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0644);
+        if (*fd < 0) return;
+        position = sceIoLseek(*fd, 0, SCE_SEEK_END);
+        if (position < 0) return;
+    }
     if ((uint64_t)position > PVZ2_LOG_LIMIT - size) {
         sceIoClose(*fd);
         char previous[256];

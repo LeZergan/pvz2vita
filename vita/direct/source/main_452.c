@@ -43,6 +43,7 @@
 #include "reimpl/lookup_fast.h"
 #include "reimpl/sprite_uv_fast.h"
 #include "utils/save_guard.h"
+#include "utils/fd_resume.h"
 
 #define PVZ2_PATH GAME_DATA_PATH "libPVZ2.so"
 #ifndef PVZ2_SKIP_BOOT_CHECKS
@@ -486,7 +487,7 @@ static void run_frame_loop(void) {
             telemetry_report("FRAME", "frame=%u measured=%u.%02u fps\n"
                 "[PERF] avg_us input=%u game=%u present=%u max=%u over35ms=%u/300 JNI_live=%u created=%u freed=%u heap_used=%u heap_free=%u KiB\n"
                 "[RENDER] sampled_draw_us=%u upload_us=%u uploads=%u\n"
-                "[GPU] free KiB vram=%u ram=%u slow=%u %s\n[AUDIOQ] %s\n[SHADERS] %s\n[THREADS] %s\n[TOUCH] %s\n[PIXELS] %s\n[ASSETIO] %s\n[POWER] arm=%d adaptive=%d changes=%u",
+                "[GPU] free KiB vram=%u ram=%u slow=%u %s\n[AUDIOQ] %s\n[SHADERS] %s\n[THREADS] %s\n[TOUCH] %s\n[PIXELS] %s\n[ASSETIO] %s reopened=%u\n[POWER] arm=%d adaptive=%d changes=%u",
                 frame, fps_x100 / 100u, fps_x100 % 100u,
                 (unsigned)(pump_us / 300), (unsigned)(draw_us / 300),
                 (unsigned)(present_us / 300), peak_us, slow_frames,
@@ -497,7 +498,7 @@ static void run_frame_loop(void) {
                 sampled_draw, upload, uploads,
                 (unsigned)(vglMemFree(VGL_MEM_VRAM) / 1024),
                 (unsigned)(vglMemFree(VGL_MEM_RAM) / 1024),
-                (unsigned)(vglMemFree(VGL_MEM_PHYCONT) / 1024), gpu_mem, audio, shaders, threads, touch_stats, pixels, assets,
+                (unsigned)(vglMemFree(VGL_MEM_PHYCONT) / 1024), gpu_mem, audio, shaders, threads, touch_stats, pixels, assets, pvz2_fd_resume_reopened(),
                 arm_mhz, power_enabled, clock_changes);
             pump_us = draw_us = present_us = 0;
             peak_us = slow_frames = 0;

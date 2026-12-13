@@ -22,6 +22,10 @@ and create `ux0:data/pvz2/logging/` for the first runs.
    the longest session; they show which memory pool has room to spare.
 5. Check pause, suspend/resume, audio, pointer/touch, seed-tray controls,
    the boot settings and keyboard input as in RC29.
+6. Without FdFix: put the Vita to sleep for a minute during a level and on
+   the map, wake it, then start a level you have not loaded this session and
+   open the almanac. Report any `[IO]` line from `loader.log` and the
+   `[ASSETIO]` `reopened=` count from the frame reports.
 
 For problems include `loader.log` (and `.previous`), `stall.log`, `runtime.log`,
 `jni.log` and the matching Vita core dump, plus world/level, mod and steps.

@@ -26,9 +26,14 @@ only; no loading, memory or FPS result has been measured on a Vita.
   make RGBA8 copies (16 MiB for a 2048x2048 image) in the game's own 160 MiB
   heap, the heap whose exhaustion earlier crash dumps show. Whether that avoids
   those crashes is not yet tested.
+- **Standby:** without the FdFix plugin, the Vita invalidates files a homebrew
+  keeps open while it sleeps. The game keeps its OBB and resource files open,
+  so a level loaded after standby could fail to read them. Such read-only files
+  are now reopened at the same position when a read fails, and logged as
+  `[IO] reopened`. Untested on a Vita; with FdFix installed it never triggers.
 - **Stability:** fixes from the jessperler88 fork, offline mode covering every
   socket import, and NULL-path guards found by static analysis.
 - **Build:** builds against the current softfp VitaSDK; CI now produces a VPK.
 
 Fallback switches for each new behaviour are listed in `INSTALL.txt`.
-Suspend/resume handling is unchanged from RC29.
+Pause and resume notifications to the game are unchanged from RC29.

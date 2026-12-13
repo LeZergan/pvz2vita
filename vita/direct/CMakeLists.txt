@@ -156,6 +156,7 @@ add_executable(${CMAKE_PROJECT_NAME}
                source/utils/telemetry.c
                source/utils/stall_watch.c
                source/utils/native_waits.c
+               source/utils/fd_resume.c
                source/utils/utils.c
                lib/falso_jni/FalsoJNI.c
                lib/falso_jni/FalsoJNI_ImplBridge.c
@@ -191,6 +192,10 @@ target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
     -Wl,--wrap=sceKernelWaitSema -Wl,--wrap=sceKernelLockMutex
     -Wl,--wrap=sceGxmFinish -Wl,--wrap=sceIoRead -Wl,--wrap=sceIoPread)
+# Reopen read-only files whose handles died in standby (utils/fd_resume.c).
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
+    -Wl,--wrap=_open_r -Wl,--wrap=_read_r -Wl,--wrap=_lseek_r
+    -Wl,--wrap=_fstat_r -Wl,--wrap=pread)
 
 target_link_libraries(${CMAKE_PROJECT_NAME}
                       -Wl,--whole-archive pthread -Wl,--no-whole-archive
