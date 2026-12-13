@@ -225,14 +225,14 @@ int main(int argc,char **argv) {
         puts("PASS: native ETC1 keeps full resolution without CPU decode; sub-images write only their blocks; misaligned, out-of-range, short and non-ETC1 updates rejected");
     }
     if(!strcmp(scenario,"all") || !strcmp(scenario,"rgba-headroom")) {
-        /* Large RGBA art keeps full size while 32MiB stays free afterwards. */
+        /* Large RGBA art keeps full size while 32MiB of VRAM stays free afterwards. */
         uint8_t *large=calloc(1024*1024,4);assert(large);
         const size_t need=1024u*1024u*4u, headroom=PVZ2_TEXTURE_HEADROOM;
         glBindTexture_soloader(GL_TEXTURE_2D,31); pvz2_large_full=pvz2_large_halved=0;
-        mock_free=(need+headroom+2)/3;                    /* exactly enough across 3 pools */
+        mock_free=need+headroom;                          /* exactly enough VRAM */
         glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,1024,1024,0,GL_RGBA,GL_UNSIGNED_BYTE,large);
         assert(last_w==1024 && last_h==1024 && !dsamp_is(31) && pvz2_large_full==1 && !pvz2_large_halved);
-        mock_free=(need+headroom)/3-1;                    /* one short: halve */
+        mock_free=need+headroom-1;                        /* one short: halve */
         glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,1024,1024,0,GL_RGBA,GL_UNSIGNED_BYTE,large);
         assert(last_w==512 && last_h==512 && dsamp_is(31) && pvz2_large_halved==1);
         glTexSubImage2D_soloader(GL_TEXTURE_2D,0,8,8,16,16,GL_RGBA,GL_UNSIGNED_BYTE,large);
@@ -400,10 +400,10 @@ int main(int argc,char **argv) {
         /* Large art: native while 2 bytes per pixel leave the headroom, else RGBA8 halving. */
         uint16_t *large=calloc(1024*1024,2); assert(large);
         const size_t need=1024u*1024u*2u; pvz2_large_full=pvz2_large_halved=0;
-        mock_free=(need+PVZ2_TEXTURE_HEADROOM+2)/3;
+        mock_free=need+PVZ2_TEXTURE_HEADROOM;
         glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,1024,1024,0,GL_RGBA,GL_UNSIGNED_SHORT_4_4_4_4,large);
         assert(last_w==1024 && last_type==GL_UNSIGNED_SHORT_4_4_4_4 && pvz2_large_full==1 && !pvz2_large_halved);
-        mock_free=(need+PVZ2_TEXTURE_HEADROOM)/3-1;
+        mock_free=need+PVZ2_TEXTURE_HEADROOM-1;
         glTexImage2D_pvz2_impl(GL_TEXTURE_2D,0,GL_RGBA,1024,1024,0,GL_RGBA,GL_UNSIGNED_SHORT_4_4_4_4,large);
         assert(last_w==512 && last_type==GL_UNSIGNED_BYTE && dsamp_is(12) && pvz2_large_full==1 && pvz2_large_halved==1);
         mock_free=1000000; pvz2_large_full=pvz2_large_halved=0;

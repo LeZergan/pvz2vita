@@ -1433,12 +1433,16 @@ static void pvz2_configure_shader_cache(const char *compiler_path) {
 }
 
 /* vitaGL's circular pool holds per-draw client-array vertices and indices,
- * one slice per display buffer. Its 32MB default is taken from the RAM pool
- * that textures spill into once VRAM is full; 12MB still gives each of the
- * three buffered frames 4MB. A frame that needs more falls back to vitaGL's
- * ordinary per-draw allocations, which are slower but correct.
+ * one slice per display buffer. Once a frame overruns its slice, EVERY later
+ * draw in that frame takes a locked heap allocation that the garbage collector
+ * frees afterwards: the cost lands exactly on the busiest frames (big waves,
+ * plant food particles). vitaGL indexes client arrays from vertex 0 up to the
+ * highest index, so a frame can need far more than its visible geometry.
+ * RC30 shrank the pool to 12MB (4MB a frame) to leave RAM for textures; with
+ * ETC1 and A8 art now native that RAM is no longer needed, so this is back to
+ * vitaGL's 32MB default (about 10.7MB a frame), as RC29 shipped.
  * The FRAME report's vtx_peak and vtx_over show whether the slice is enough. */
-#define PVZ2_VERTEX_POOL_BYTES (12u * 1024u * 1024u)
+#define PVZ2_VERTEX_POOL_BYTES (32u * 1024u * 1024u)
 extern uint8_t *circular_data_pool[];          /* vitaGL (vgl.c) */
 extern uint8_t *circular_data_pool_ptr[];
 extern int vgl_circular_idx;
@@ -2686,12 +2690,13 @@ static int etc1_decode_enabled(void) {
 }
 
 /* Large data-bearing art (1024+ in both dimensions) keeps full resolution
- * while vitaGL's texture pools (VRAM, then RAM, then PHYCONT) would still have
- * PVZ2_TEXTURE_HEADROOM free after the upload. The headroom keeps room for
- * render targets and draw-time fallback allocations, whose failure crashes
- * inside vitaGL instead of returning GL_OUT_OF_MEMORY. Under that pressure the
- * art is halved as RGBA8. tex_full.txt never halves; tex_dsamp_min.txt always
- * halves from the size it names, as older builds did.
+ * while it fits in VRAM with PVZ2_TEXTURE_HEADROOM to spare. Otherwise it is
+ * halved as RGBA8, as RC29 always did. Only VRAM counts: a full-size RGBA8
+ * atlas is 16MB, and one placed in main RAM is sampled over the bus the CPU
+ * also needs, the slowest place for the GPU's busiest textures. The headroom
+ * keeps VRAM for the many smaller native ETC1/A8 textures loaded later and for
+ * render targets. tex_full.txt never halves; tex_dsamp_min.txt always halves
+ * from the size it names, as older builds did.
  * Returns -1 for an image below that size, else 1 to halve, 0 to keep. */
 #define PVZ2_TEXTURE_HEADROOM (32u * 1024u * 1024u)
 static int texture_large_decision(int width, int height, unsigned bytes_per_pixel) {
@@ -2710,9 +2715,7 @@ static int texture_large_decision(int width, int height, unsigned bytes_per_pixe
     if (width < g_tex_dsamp_min || height < g_tex_dsamp_min) return -1;
     if (g_tex_dsamp_forced) return 1;
     const size_t need = (((size_t)width + 7u) & ~(size_t)7u) * (size_t)height * bytes_per_pixel;
-    const size_t avail = vglMemFree(VGL_MEM_VRAM) + vglMemFree(VGL_MEM_RAM) +
-                         vglMemFree(VGL_MEM_PHYCONT);
-    return avail < need + PVZ2_TEXTURE_HEADROOM;
+    return vglMemFree(VGL_MEM_VRAM) < need + PVZ2_TEXTURE_HEADROOM;
 }
 static int texture_reduce_dimensions(int width, int height) {
     const int halve = texture_large_decision(width, height, 4u);
