@@ -53,7 +53,10 @@ only; no loading, memory or FPS result has been measured on a Vita.
   are now reopened at the same position when a read fails, and logged as
   `[IO] reopened`. Untested on a Vita; with FdFix installed it never triggers.
 - **Stability:** fixes from the jessperler88 fork, offline mode covering every
-  socket import, and NULL-path guards found by static analysis.
+  socket import, and NULL-path guards found by static analysis. The CPU feature
+  query (`getauxval`) no longer reports hardware divide and VFPv4, which the
+  Vita's CPU lacks; code that trusted them would stop on an undefined
+  instruction.
 - **Build:** builds against the current softfp VitaSDK; CI now produces a VPK.
 
 Fallback switches for each new behaviour are listed in `INSTALL.txt`.

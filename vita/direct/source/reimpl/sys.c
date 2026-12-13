@@ -53,13 +53,22 @@
 #define AUX_AT_HWCAP2         26
 #define AUX_AT_PAGESZ         6
 
+#define AUX_HWCAP_SWP         (1u << 0)
+#define AUX_HWCAP_HALF        (1u << 1)
+#define AUX_HWCAP_THUMB       (1u << 2)
+#define AUX_HWCAP_FAST_MULT   (1u << 4)
 #define AUX_HWCAP_VFP         (1u << 6)
+#define AUX_HWCAP_EDSP        (1u << 7)
 #define AUX_HWCAP_NEON        (1u << 12)
 #define AUX_HWCAP_VFPV3       (1u << 13)
 #define AUX_HWCAP_TLS         (1u << 15)
-#define AUX_HWCAP_VFPV4       (1u << 16)
-#define AUX_HWCAP_IDIVA       (1u << 17)
-#define AUX_HWCAP_IDIVT       (1u << 18)
+/* The Vita's Cortex-A9 has neither VFPv4 (fused multiply-add) nor hardware
+ * integer divide. Reporting them, as earlier builds did, lets a library pick
+ * vfma/sdiv/udiv code that stops the game with an undefined instruction.
+ * These match the Features line of the emulated /proc/cpuinfo. */
+#define AUX_HWCAP_VITA (AUX_HWCAP_SWP | AUX_HWCAP_HALF | AUX_HWCAP_THUMB | \
+                        AUX_HWCAP_FAST_MULT | AUX_HWCAP_VFP | AUX_HWCAP_EDSP | \
+                        AUX_HWCAP_NEON | AUX_HWCAP_VFPV3 | AUX_HWCAP_TLS)
 
 #define NETWORK_FORCE_OFFLINE 1
 
@@ -248,7 +257,7 @@ unsigned long getauxval_soloader(unsigned long type) {
     switch (type) {
         case AUX_AT_PAGESZ: return PAGE_SIZE;
         case AUX_AT_CLKTCK: return 100;
-        case AUX_AT_HWCAP: return AUX_HWCAP_VFP | AUX_HWCAP_NEON | AUX_HWCAP_VFPV3 | AUX_HWCAP_TLS | AUX_HWCAP_VFPV4 | AUX_HWCAP_IDIVA | AUX_HWCAP_IDIVT;
+        case AUX_AT_HWCAP: return AUX_HWCAP_VITA;
         case AUX_AT_HWCAP2: return 0;
         case AUX_AT_SECURE: return 0;
         case AUX_AT_PLATFORM: case AUX_AT_BASE_PLATFORM: return (unsigned long)platform;
