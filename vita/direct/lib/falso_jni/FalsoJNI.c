@@ -890,6 +890,9 @@ static int fjni_try_glu_http(JNIEnv* env, jmethodID mid, va_list args) {
  * network error (offline); empty body; NULL headers map. */
 extern int g_pvz2_online_spoof;   /* defined below; online-spoof master flag */
 void fjni_drain_glu_http(void) {
+    /* Runs every frame. Resolving the callbacks scans every registered native
+     * by name, so skip it while nothing is queued (the usual case). */
+    if (g_glu_http_tail == g_glu_http_head && g_glu_dl_tail == g_glu_dl_head) return;
     void (*cb)(JNIEnv*, jobject, jlong, jint, jbyteArray, jobject) =
         (void*)falso_jni_get_native("onHTTPResponse");
     int fired = 0;
